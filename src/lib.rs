@@ -20,6 +20,7 @@ pub mod app;
 pub mod cli;
 /// Configuration loading, saving, and CLI-merge logic.
 pub mod config;
+mod config_edit;
 /// Domain model: timezone entries, work windows, and overlap bitmaps.
 pub mod core;
 /// Plain-text rendering for non-interactive (`--plain`) output.
