@@ -3,12 +3,16 @@ use predicates::prelude::*;
 
 #[test]
 fn plain_mode_honors_explicit_utc_time() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    // Zones without daylight saving, so the expected times hold all year.
     Command::cargo_bin("ztl")
         .unwrap()
+        .arg("--config")
+        .arg(temp_dir.path().join("config.toml"))
         .args([
             "--plain",
             "--zones",
-            "Europe/London,America/New_York",
+            "Asia/Kolkata,Asia/Tokyo",
             "--time",
             "08:15",
             "--nhours",
@@ -18,10 +22,10 @@ fn plain_mode_honors_explicit_utc_time() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Europe/London"))
-        .stdout(predicate::str::contains("America/New_York"))
-        .stdout(predicate::str::contains("09:15"))
-        .stdout(predicate::str::contains("04:15"));
+        .stdout(predicate::str::contains("Asia/Kolkata"))
+        .stdout(predicate::str::contains("Asia/Tokyo"))
+        .stdout(predicate::str::contains("13:45"))
+        .stdout(predicate::str::contains("17:15"));
 }
 
 #[test]
