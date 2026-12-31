@@ -1,12 +1,13 @@
 //! Modal dialog data types and timezone picker helpers.
 //!
-//! Defines the [`Modal`] enum (variants for the zone picker and the work-window
-//! editor), the 48 half-hour [`TIME_SLOTS`] used by the window editor, and
+//! Defines the [`Modal`] enum (the zone picker, the working-hours editor and the
+//! go-to box), the 48 half-hour [`TIME_SLOTS`] used by the window editor, and
 //! functions for building and filtering the timezone picker list.
 
 use chrono::{DateTime, Utc};
 
 use crate::core::timezones::{ZoneHandle, all_timezones};
+use crate::core::windows::Weekdays;
 
 /// Which pane of the Edit Window modal currently has focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,34 +67,26 @@ pub enum Modal {
         selected: usize,
         scroll_offset: usize,
     },
-    /// Dual-pane time picker for editing a zone's work window.
+    /// Dual-pane time picker, plus working days, for one place.
     EditWindow {
+        /// Index into `ComparisonModel::zones`.
         zone_index: usize,
         active_pane: Pane,
         start_selected: usize,
         start_scroll_offset: usize,
         end_selected: usize,
         end_scroll_offset: usize,
+        days: Weekdays,
+    },
+    /// Text box for jumping to a time or date.
+    GoTo {
+        input: String,
+        error: Option<String>,
     },
 }
 
-impl Modal {
-    /// Return a mutable reference to the text input buffer (AddZone only).
-    ///
-    /// # Panics
-    /// Panics if called on `EditWindow`.
-    pub fn input_mut(&mut self) -> &mut String {
-        match self {
-            Self::AddZone { input, .. } => input,
-            Self::EditWindow { .. } => {
-                panic!("EditWindow does not have text input")
-            }
-        }
-    }
-}
-
 /// Build the full list of timezone picker entries, including a "local" entry
-/// (the host's system timezone) followed by every IANA zone except UTC/GMT.
+/// (the host's system timezone) followed by every IANA zone except the synonyms of UTC.
 pub fn build_picker_entries(now_utc: DateTime<Utc>) -> Vec<ZonePickerEntry> {
     let mut entries = Vec::with_capacity(600);
 
@@ -116,12 +109,12 @@ pub fn build_picker_entries(now_utc: DateTime<Utc>) -> Vec<ZonePickerEntry> {
         });
     }
 
-    // All IANA timezones (excluding UTC/GMT since they are fixed rows)
+    // All IANA timezones (UTC once, without its synonyms)
     for tz in all_timezones() {
         let name = tz.name().to_string();
         if matches!(
             name.as_str(),
-            "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT" | "Etc/Greenwich"
+            "GMT" | "Etc/UTC" | "Etc/GMT" | "Etc/Greenwich"
         ) {
             continue;
         }

@@ -1,22 +1,57 @@
-//! Work-window definitions and shoulder-hour logic.
+//! Working hours: daily windows, working days, and shoulder time.
 //!
-//! A [`WorkWindow`] represents the daily time range during which a participant
-//! is available, specified as `HH:MM-HH:MM`.  Windows that wrap past midnight
-//! (e.g. `22:00-06:00`) are supported.  Shoulder hours extend the range by a
-//! configurable number of minutes on each side for "feasible but not ideal"
-//! scheduling.
+//! A [`WorkWindow`] is a daily time range written `HH:MM-HH:MM`, which may wrap
+//! past midnight. A [`Schedule`] pairs it with the [`Weekdays`] it *starts* on, so
+//! a Friday 22:00-06:00 shift runs into Saturday without making Saturday a
+//! working day. Shoulder time extends each shift on both sides.
 
+use std::fmt;
+use std::str::FromStr;
+
+use chrono::{DateTime, Datelike, FixedOffset, Timelike, Weekday};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Total minutes in a day (24 × 60 = 1440).
-const MINUTES_PER_DAY: u16 = 24 * 60;
+const MINUTES_PER_DAY: i32 = 24 * 60;
+
+/// Errors produced when working hours or days cannot be parsed.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum WindowError {
+    #[error("invalid work window: {0} (expected HH:MM-HH:MM)")]
+    Invalid(String),
+    #[error("invalid working days: {0} (expected e.g. Mon-Fri or Sun,Tue)")]
+    InvalidDays(String),
+}
+
+/// How reachable someone is at a given instant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    /// Inside working hours.
+    Core,
+    /// Within shoulder time of a shift.
+    Shoulder,
+    /// Neither.
+    Off,
+}
+
+impl Availability {
+    /// Stable index for per-state arrays: `Core` = 0, `Shoulder` = 1, `Off` = 2.
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Core => 0,
+            Self::Shoulder => 1,
+            Self::Off => 2,
+        }
+    }
+}
 
 /// A daily work window defined by start and end minutes-of-day.
 ///
-/// Both bounds are in `0..1440`.  If `start_minute > end_minute` the window
-/// wraps past midnight (e.g. 22:00-06:00 → 1320..360).  If they are equal
-/// the window covers the full 24 hours.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// If `start_minute > end_minute` the window wraps past midnight; if they are
+/// equal it covers 24 hours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct WorkWindow {
     /// Start of the work window as minutes since midnight (0-1439).
     pub start_minute: u16,
@@ -24,184 +59,341 @@ pub struct WorkWindow {
     pub end_minute: u16,
 }
 
-/// Errors produced when a work-window string cannot be parsed.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum WindowError {
-    #[error("invalid work window: {0}")]
-    Invalid(String),
+impl Default for WorkWindow {
+    /// 09:00-17:00.
+    fn default() -> Self {
+        Self {
+            start_minute: 9 * 60,
+            end_minute: 17 * 60,
+        }
+    }
 }
 
 impl WorkWindow {
-    /// Parse a `"HH:MM-HH:MM"` string into a [`WorkWindow`].
-    pub fn parse(input: &str) -> Result<Self, WindowError> {
-        let Some((start, end)) = input.trim().split_once('-') else {
-            return Err(WindowError::Invalid(input.to_string()));
-        };
-
-        Ok(Self {
-            start_minute: parse_time(start, input)?,
-            end_minute: parse_time(end, input)?,
-        })
-    }
-
-    /// Returns `true` if `minute_of_day` falls inside this work window.
-    ///
-    /// Handles both normal (start < end) and wrap-around (start > end) windows.
-    /// When start == end the window is treated as 24h and always returns `true`.
-    pub fn contains(&self, minute_of_day: u16) -> bool {
-        if self.start_minute == self.end_minute {
-            return true;
-        }
-
-        if self.start_minute < self.end_minute {
-            (self.start_minute..self.end_minute).contains(&minute_of_day)
-        } else {
-            minute_of_day >= self.start_minute || minute_of_day < self.end_minute
+    /// Length of one shift in minutes (1-1440).
+    fn length_minutes(self) -> i32 {
+        match (i32::from(self.end_minute) - i32::from(self.start_minute))
+            .rem_euclid(MINUTES_PER_DAY)
+        {
+            0 => MINUTES_PER_DAY,
+            length => length,
         }
     }
+}
 
-    /// Returns `true` if `minute_of_day` is within `shoulder_minutes` of the
-    /// window's start or end, but NOT inside the window itself.
-    /// Handles wrap-around windows (e.g. 22:00-06:00).
-    pub fn shoulder_contains(&self, minute_of_day: u16, shoulder_minutes: u16) -> bool {
-        if shoulder_minutes == 0 || self.contains(minute_of_day) {
-            return false;
-        }
+impl FromStr for WorkWindow {
+    type Err = WindowError;
 
-        let m = minute_of_day as i32;
-        let start = self.start_minute as i32;
-        let end = self.end_minute as i32;
-        let sh = shoulder_minutes as i32;
-        let day = MINUTES_PER_DAY as i32;
+    fn from_str(input: &str) -> Result<Self, WindowError> {
+        input
+            .split_once('-')
+            .and_then(|(start, end)| {
+                Some(Self {
+                    start_minute: parse_time(start)?,
+                    end_minute: parse_time(end)?,
+                })
+            })
+            .ok_or_else(|| WindowError::Invalid(input.to_string()))
+    }
+}
 
-        // Distance before start (circular)
-        let before_start = ((start - m) % day + day) % day;
-        // Right shoulder is half-open [end, end + sh) so it sits flush against
-        // core's [start, end) with no 1-minute hole at `end` (a whole hour);
-        // `after_end` is a non-negative circular distance, so `< sh` bounds it.
-        let after_end = ((m - end) % day + day) % day;
+impl TryFrom<String> for WorkWindow {
+    type Error = WindowError;
 
-        // Left shoulder = [start - sh, start)  →  before_start in 1..=sh.
-        (before_start > 0 && before_start <= sh) || after_end < sh
+    fn try_from(input: String) -> Result<Self, WindowError> {
+        input.parse()
+    }
+}
+
+impl fmt::Display for WorkWindow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (start, end) = (self.start_minute, self.end_minute);
+        write!(
+            f,
+            "{:02}:{:02}-{:02}:{:02}",
+            start / 60,
+            start % 60,
+            end / 60,
+            end % 60
+        )
+    }
+}
+
+impl From<WorkWindow> for String {
+    fn from(window: WorkWindow) -> Self {
+        window.to_string()
     }
 }
 
 /// Parse a `"HH:MM"` time string into minutes since midnight.
-fn parse_time(input: &str, whole: &str) -> Result<u16, WindowError> {
-    let Some((hours, minutes)) = input.trim().split_once(':') else {
-        return Err(WindowError::Invalid(whole.to_string()));
-    };
+fn parse_time(input: &str) -> Option<u16> {
+    let (hours, minutes) = input.trim().split_once(':')?;
+    let (hours, minutes) = (hours.parse::<u16>().ok()?, minutes.parse::<u16>().ok()?);
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+}
 
-    let Ok(hours) = hours.parse::<u16>() else {
-        return Err(WindowError::Invalid(whole.to_string()));
-    };
-    let Ok(minutes) = minutes.parse::<u16>() else {
-        return Err(WindowError::Invalid(whole.to_string()));
-    };
+/// Monday-first week, matching the bit order of [`Weekdays`].
+pub const WEEK: [Weekday; 7] = [
+    Weekday::Mon,
+    Weekday::Tue,
+    Weekday::Wed,
+    Weekday::Thu,
+    Weekday::Fri,
+    Weekday::Sat,
+    Weekday::Sun,
+];
 
-    if hours >= 24 || minutes >= 60 {
-        return Err(WindowError::Invalid(whole.to_string()));
+/// A set of weekdays, written as `Mon-Fri`, `Sun-Thu`, `Mon,Wed`, `daily` or `none`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Weekdays(u8);
+
+impl Default for Weekdays {
+    /// Monday to Friday.
+    fn default() -> Self {
+        Self(0b001_1111)
+    }
+}
+
+impl Weekdays {
+    /// Every day of the week.
+    pub const DAILY: Self = Self(0b111_1111);
+
+    const fn bit(day: Weekday) -> u8 {
+        1 << day.num_days_from_monday()
     }
 
-    let minute = hours * 60 + minutes;
-    if minute >= MINUTES_PER_DAY {
-        return Err(WindowError::Invalid(whole.to_string()));
+    /// Whether `day` is in the set.
+    pub const fn contains(self, day: Weekday) -> bool {
+        self.0 & Self::bit(day) != 0
     }
 
-    Ok(minute)
+    /// Add `day` if absent, remove it if present.
+    pub const fn toggle(&mut self, day: Weekday) {
+        self.0 ^= Self::bit(day);
+    }
+}
+
+impl FromStr for Weekdays {
+    type Err = WindowError;
+
+    fn from_str(input: &str) -> Result<Self, WindowError> {
+        let error = || WindowError::InvalidDays(input.to_string());
+        let day = |name: &str| name.trim().parse::<Weekday>().map_err(|_| error());
+        match input.trim().to_ascii_lowercase().as_str() {
+            "daily" => return Ok(Self::DAILY),
+            "none" => return Ok(Self(0)),
+            _ => {}
+        }
+        let mut days = Self(0);
+        for part in input.split(',') {
+            let (first, last) = match part.split_once('-') {
+                Some((first, last)) => (day(first)?, day(last)?),
+                None => (day(part)?, day(part)?),
+            };
+            let mut current = first;
+            days.0 |= Self::bit(current);
+            while current != last {
+                current = current.succ();
+                days.0 |= Self::bit(current);
+            }
+        }
+        Ok(days)
+    }
+}
+
+impl TryFrom<String> for Weekdays {
+    type Error = WindowError;
+
+    fn try_from(input: String) -> Result<Self, WindowError> {
+        input.parse()
+    }
+}
+
+impl fmt::Display for Weekdays {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if *self == Self::DAILY {
+            return f.write_str("daily");
+        }
+        if self.0 == 0 {
+            return f.write_str("none");
+        }
+        // One unbroken run of three or more days reads best as a range; the week
+        // is a ring, so Sun-Thu counts.
+        let mut starts = WEEK
+            .iter()
+            .filter(|day| self.contains(**day) && !self.contains(day.pred()));
+        if let (Some(first), None, true) = (starts.next(), starts.next(), self.0.count_ones() > 2) {
+            let mut last = *first;
+            while self.contains(last.succ()) {
+                last = last.succ();
+            }
+            return write!(f, "{first}-{last}");
+        }
+        let names: Vec<String> = WEEK
+            .iter()
+            .filter(|day| self.contains(**day))
+            .map(Weekday::to_string)
+            .collect();
+        f.write_str(&names.join(","))
+    }
+}
+
+impl From<Weekdays> for String {
+    fn from(days: Weekdays) -> Self {
+        days.to_string()
+    }
+}
+
+/// When someone works: a daily window and the days its shifts start on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Schedule {
+    pub window: WorkWindow,
+    pub days: Weekdays,
+}
+
+impl Schedule {
+    /// Classify a local wall-clock time, with `shoulder_minutes` on each side of a shift.
+    pub fn availability(
+        &self,
+        local: DateTime<FixedOffset>,
+        shoulder_minutes: u16,
+    ) -> Availability {
+        let minute = (local.hour() * 60 + local.minute()) as i32;
+        let shoulder = i32::from(shoulder_minutes);
+        let length = self.window.length_minutes();
+        let today = local.weekday();
+        let mut near_shift = false;
+        // Yesterday's shift may still be running, and tomorrow's shoulder may
+        // already have begun.
+        for (day, starts_on) in [(-1, today.pred()), (0, today), (1, today.succ())] {
+            if !self.days.contains(starts_on) {
+                continue;
+            }
+            let start = day * MINUTES_PER_DAY + i32::from(self.window.start_minute);
+            let end = start + length;
+            if (start..end).contains(&minute) {
+                return Availability::Core;
+            }
+            near_shift |= (start - shoulder..end + shoulder).contains(&minute);
+        }
+        if near_shift {
+            Availability::Shoulder
+        } else {
+            Availability::Off
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::Availability::{Core, Off, Shoulder};
     use super::*;
 
-    // Normal window 09:00-17:00 (540-1020)
-    fn normal_window() -> WorkWindow {
-        WorkWindow {
-            start_minute: 540,
-            end_minute: 1020,
+    /// Availability at `time` on a day in the week of Monday 4 January 2027.
+    fn at(schedule: &Schedule, day: Weekday, time: &str, shoulder: u16) -> Availability {
+        let date = 4 + day.num_days_from_monday();
+        let local = DateTime::parse_from_rfc3339(&format!("2027-01-{date:02}T{time}:00Z")).unwrap();
+        schedule.availability(local, shoulder)
+    }
+
+    fn schedule(window: &str, days: &str) -> Schedule {
+        Schedule {
+            window: window.parse().unwrap(),
+            days: days.parse().unwrap(),
         }
     }
 
-    // Wraparound window 22:00-06:00 (1320-360)
-    fn wrap_window() -> WorkWindow {
-        WorkWindow {
-            start_minute: 1320,
-            end_minute: 360,
+    #[test]
+    fn day_shift_boundaries_are_half_open_with_no_gap_before_shoulder() {
+        let s = schedule("09:00-17:00", "daily");
+        for (time, expected) in [
+            ("07:59", Off),
+            ("08:00", Shoulder),
+            ("08:59", Shoulder),
+            ("09:00", Core),
+            ("16:59", Core),
+            ("17:00", Shoulder),
+            ("17:59", Shoulder),
+            ("18:00", Off),
+        ] {
+            assert_eq!(at(&s, Weekday::Wed, time, 60), expected, "{time}");
+        }
+        assert_eq!(at(&s, Weekday::Wed, "08:59", 0), Off);
+        assert_eq!(at(&s, Weekday::Wed, "17:00", 0), Off);
+    }
+
+    #[test]
+    fn overnight_shift_belongs_to_the_day_it_starts() {
+        let s = schedule("22:00-06:00", "Mon-Fri");
+        for (day, time, expected) in [
+            (Weekday::Fri, "23:00", Core),
+            (Weekday::Sat, "05:59", Core), // Friday's shift
+            (Weekday::Sat, "06:30", Shoulder),
+            (Weekday::Sat, "23:00", Off),
+            (Weekday::Sun, "23:00", Off),
+            (Weekday::Mon, "03:00", Off), // Sunday has no shift
+            (Weekday::Mon, "21:30", Shoulder),
+            (Weekday::Tue, "03:00", Core), // Monday's shift
+            (Weekday::Tue, "12:00", Off),
+        ] {
+            assert_eq!(at(&s, day, time, 60), expected, "{day} {time}");
         }
     }
 
     #[test]
-    fn shoulder_before_normal_window() {
-        assert!(normal_window().shoulder_contains(480, 60));
+    fn weekends_are_off_by_default() {
+        let s = Schedule {
+            window: WorkWindow::default(),
+            days: Weekdays::default(),
+        };
+        assert_eq!(at(&s, Weekday::Fri, "10:00", 60), Core);
+        assert_eq!(at(&s, Weekday::Sat, "10:00", 60), Off);
+        assert_eq!(at(&s, Weekday::Sun, "10:00", 60), Off);
     }
 
     #[test]
-    fn shoulder_after_normal_window() {
-        assert!(normal_window().shoulder_contains(1050, 60));
+    fn shoulder_reaches_across_midnight_only_next_to_a_working_day() {
+        let s = schedule("00:30-08:00", "Mon-Fri");
+        assert_eq!(at(&s, Weekday::Mon, "23:45", 60), Shoulder); // before Tuesday
+        assert_eq!(at(&s, Weekday::Fri, "23:45", 60), Off); // before Saturday
+        assert_eq!(at(&s, Weekday::Sun, "23:45", 60), Shoulder); // before Monday
     }
 
     #[test]
-    fn inside_window_is_not_shoulder() {
-        assert!(!normal_window().shoulder_contains(720, 60));
+    fn equal_start_and_end_means_all_day() {
+        let s = schedule("09:00-09:00", "Mon");
+        assert_eq!(at(&s, Weekday::Mon, "08:00", 0), Off);
+        assert_eq!(at(&s, Weekday::Mon, "09:00", 0), Core);
+        assert_eq!(at(&s, Weekday::Tue, "08:59", 0), Core);
+        assert_eq!(at(&s, Weekday::Tue, "09:00", 0), Off);
     }
 
     #[test]
-    fn outside_both_window_and_shoulder() {
-        assert!(!normal_window().shoulder_contains(360, 60));
+    fn weekdays_round_trip_through_text() {
+        for (input, shown) in [
+            ("mon-fri", "Mon-Fri"),
+            ("Sunday-Thursday", "Sun-Thu"),
+            ("fri, mon", "Mon,Fri"),
+            ("Sat,Sun", "Sat,Sun"),
+            ("Mon-Sun", "daily"),
+            ("none", "none"),
+        ] {
+            let days: Weekdays = input.parse().unwrap();
+            assert_eq!(days.to_string(), shown, "{input}");
+            assert_eq!(shown.parse::<Weekdays>().unwrap(), days, "{input}");
+        }
+        for bad in ["", "weekday", "mon-", "Łódź"] {
+            assert!(bad.parse::<Weekdays>().is_err(), "{bad:?}");
+        }
     }
 
     #[test]
-    fn exact_shoulder_boundary_is_included() {
-        assert!(normal_window().shoulder_contains(480, 60));
-        assert!(!normal_window().shoulder_contains(479, 60));
-    }
-
-    #[test]
-    fn zero_shoulder_means_no_shoulder() {
-        assert!(!normal_window().shoulder_contains(480, 0));
-        assert!(!normal_window().shoulder_contains(1050, 0));
-    }
-
-    #[test]
-    fn end_boundary_is_shoulder_not_a_gap() {
-        // Core is [start, end); the exact end minute (17:00 = 1020) is not core,
-        // so it must be shoulder — otherwise it falls through to a 1-minute
-        // Off hole between core and shoulder (the ribbon "gap" at whole hours).
-        let w = normal_window();
-        assert!(!w.contains(1020));
-        assert!(w.shoulder_contains(1020, 60));
-        // The shoulder is half-open [end, end + sh): end + sh (18:00) is off.
-        assert!(!w.shoulder_contains(1080, 60));
-        // ...and it remains flush against core just inside the boundary.
-        assert!(w.contains(1019));
-        assert!(w.shoulder_contains(1079, 60));
-    }
-
-    #[test]
-    fn shoulder_before_wrap_window() {
-        assert!(wrap_window().shoulder_contains(1260, 60));
-    }
-
-    #[test]
-    fn shoulder_after_wrap_window() {
-        assert!(wrap_window().shoulder_contains(390, 60));
-    }
-
-    #[test]
-    fn inside_wrap_window_is_not_shoulder() {
-        assert!(!wrap_window().shoulder_contains(1380, 60));
-        assert!(!wrap_window().shoulder_contains(180, 60));
-    }
-
-    #[test]
-    fn outside_wrap_window_and_shoulder() {
-        assert!(!wrap_window().shoulder_contains(720, 60));
-    }
-
-    #[test]
-    fn shoulder_with_large_width() {
-        assert!(normal_window().shoulder_contains(420, 120));
-        assert!(!normal_window().shoulder_contains(419, 120));
+    fn work_window_round_trips_and_rejects_bad_times() {
+        let window: WorkWindow = " 08:30 - 17:05".parse().unwrap();
+        assert_eq!(window.to_string(), "08:30-17:05");
+        for bad in ["", "09:00", "24:00-17:00", "09:60-17:00", "nine-five"] {
+            assert!(bad.parse::<WorkWindow>().is_err(), "{bad:?}");
+        }
     }
 }

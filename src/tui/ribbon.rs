@@ -4,44 +4,7 @@
 //! exhaustively unit-tested.
 
 use crate::core::model::MinuteClass;
-use crate::core::windows::WorkWindow;
-
-/// Per-instant availability state of a single zone, for ribbon colouring.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RibbonState {
-    /// Inside the work window.
-    Core,
-    /// Within shoulder hours of the window.
-    Shoulder,
-    /// Outside the window and its shoulder (off-hours / asleep).
-    Off,
-}
-
-impl RibbonState {
-    /// Stable index for the three states: `Core` = 0, `Shoulder` = 1, `Off` = 2.
-    /// Keys per-state arrays such as a blended column's sub-sample counts.
-    pub const fn index(self) -> usize {
-        match self {
-            RibbonState::Core => 0,
-            RibbonState::Shoulder => 1,
-            RibbonState::Off => 2,
-        }
-    }
-}
-
-/// Classify a local minute-of-day against a zone's window + shoulder.
-///
-/// Returns [`RibbonState::Core`] inside the window, [`RibbonState::Shoulder`]
-/// within `shoulder_minutes` of it, and [`RibbonState::Off`] everywhere else.
-pub fn classify(minute_of_day: u16, window: &WorkWindow, shoulder_minutes: u16) -> RibbonState {
-    if window.contains(minute_of_day) {
-        RibbonState::Core
-    } else if window.shoulder_contains(minute_of_day, shoulder_minutes) {
-        RibbonState::Shoulder
-    } else {
-        RibbonState::Off
-    }
-}
+use crate::core::windows::Availability;
 
 /// Aggregate per-column zone counts into the model's `MinuteClass` tiers.
 /// Thin wrapper over [`crate::core::model::classify_reach`] — the single source
@@ -58,11 +21,11 @@ pub const SUBCELLS: usize = 8;
 /// columns into each neighbour so a work-window boundary renders as a
 /// multi-cell colour gradient rather than a hard step.
 ///
-/// Returns per-column counts indexed by [`RibbonState::index`] (Core=0,
+/// Returns per-column counts indexed by [`Availability::index`] (Core=0,
 /// Shoulder=1, Off=2); every column's counts sum to the same total. Columns far
 /// from any boundary sample a single state and stay pure; only columns within
 /// `radius` of a boundary pick up a blend, so solid bands stay crisp. `state_at`
-/// maps a minute offset from the start of the range to a [`RibbonState`] and may
+/// maps a minute offset from the start of the range to a [`Availability`] and may
 /// be queried just outside `0..total_minutes`.
 pub fn column_coverage<F>(
     width: usize,
@@ -71,7 +34,7 @@ pub fn column_coverage<F>(
     mut state_at: F,
 ) -> Vec<[u16; 3]>
 where
-    F: FnMut(i64) -> RibbonState,
+    F: FnMut(i64) -> Availability,
 {
     if width == 0 || total_minutes <= 0 {
         return Vec::new();
@@ -100,73 +63,29 @@ where
         .collect()
 }
 
-/// Whole-hour axis ticks for a visible range that may begin mid-hour.
+/// Whole-hour axis ticks: `(minute offset, local hour)` for every local hour in
+/// `0..total_minutes` that is a multiple of `label_every`.
 ///
-/// Returns `(minute_offset_from_start, hour)` for every whole UTC hour inside
-/// `0..total_minutes` whose hour is a multiple of `label_every`. Labelling true
-/// hours — rather than evenly-spaced grid slots — keeps the axis aligned with
-/// the ribbon's work-window boundaries even when the grid starts mid-hour for an
-/// explicit `--time HH:MM` anchor (a live "now" anchor snaps to the top of the
-/// hour; an explicit 13:30 would otherwise label its slot "13" and skew every
-/// boundary half an hour).
+/// `local_at` maps a minute offset to a local `(hour, minute)`. Asking it for every
+/// quarter hour, rather than counting hours from the start, keeps labels right
+/// across a clock change.
 pub fn hour_ticks(
-    start_hour: u32,
-    start_minute: u32,
     total_minutes: i64,
     label_every: usize,
+    local_at: impl Fn(i64) -> (u32, u32),
 ) -> Vec<(i64, u32)> {
-    let label_every = label_every.max(1) as i64;
-    // Minutes from the start until the first whole hour at/after it.
-    let first = (60 - i64::from(start_minute)) % 60;
-    let mut ticks = Vec::new();
-    let mut off = first;
-    while off < total_minutes {
-        let hours_since = (i64::from(start_minute) + off) / 60;
-        let hour = (i64::from(start_hour) + hours_since).rem_euclid(24);
-        if hour % label_every == 0 {
-            ticks.push((off, hour as u32));
-        }
-        off += 60;
-    }
-    ticks
+    (0..total_minutes)
+        .step_by(15)
+        .filter_map(|offset| match local_at(offset) {
+            (hour, 0) if (hour as usize).is_multiple_of(label_every.max(1)) => Some((offset, hour)),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn win(s: u16, e: u16) -> WorkWindow {
-        WorkWindow {
-            start_minute: s,
-            end_minute: e,
-        }
-    }
-
-    #[test]
-    fn core_inside_window() {
-        assert_eq!(classify(600, &win(540, 1020), 60), RibbonState::Core);
-    }
-
-    #[test]
-    fn shoulder_before_and_after() {
-        assert_eq!(classify(490, &win(540, 1020), 60), RibbonState::Shoulder);
-        assert_eq!(classify(1070, &win(540, 1020), 60), RibbonState::Shoulder);
-    }
-
-    #[test]
-    fn off_before_and_after_work() {
-        assert_eq!(classify(420, &win(540, 1020), 60), RibbonState::Off); // 07:00
-        assert_eq!(classify(1140, &win(540, 1020), 60), RibbonState::Off); // 19:00
-    }
-
-    #[test]
-    fn overnight_window_off_outside() {
-        // window 22:00-06:00 -> off gap [360,1320)
-        let w = win(1320, 360);
-        assert_eq!(classify(1380, &w, 0), RibbonState::Core); // 23:00 inside
-        assert_eq!(classify(600, &w, 0), RibbonState::Off); // 10:00 off
-        assert_eq!(classify(1000, &w, 0), RibbonState::Off); // 16:40 off
-    }
 
     #[test]
     fn overlap_all_core_is_ideal() {
@@ -190,7 +109,7 @@ mod tests {
 
     #[test]
     fn column_coverage_pure_when_uniform() {
-        let cov = column_coverage(100, 1440, 1.0, |_| RibbonState::Core);
+        let cov = column_coverage(100, 1440, 1.0, |_| Availability::Core);
         assert_eq!(cov.len(), 100);
         // Core=0; every column is entirely core, nothing in shoulder/off.
         assert!(cov.iter().all(|c| c[0] > 0 && c[1] == 0 && c[2] == 0));
@@ -201,9 +120,9 @@ mod tests {
         // Off for the first half, Core for the second.
         let cov = column_coverage(100, 6000, 1.0, |m| {
             if m < 3000 {
-                RibbonState::Off
+                Availability::Off
             } else {
-                RibbonState::Core
+                Availability::Core
             }
         });
         // The far-left column is entirely Off, the far-right entirely Core.
@@ -218,9 +137,9 @@ mod tests {
         // left→right, and at least one column is a genuine two-state blend.
         let cov = column_coverage(60, 6000, 1.0, |m| {
             if m < 3000 {
-                RibbonState::Off
+                Availability::Off
             } else {
-                RibbonState::Core
+                Availability::Core
             }
         });
         let core: Vec<u16> = cov.iter().map(|c| c[0]).collect();
@@ -236,30 +155,32 @@ mod tests {
 
     #[test]
     fn column_coverage_empty_for_zero_width() {
-        assert!(column_coverage(0, 120, 1.0, |_| RibbonState::Core).is_empty());
+        assert!(column_coverage(0, 120, 1.0, |_| Availability::Core).is_empty());
+    }
+
+    /// Local clock for a range starting at `start` minutes past midnight.
+    fn clock(start: i64) -> impl Fn(i64) -> (u32, u32) {
+        move |offset| {
+            let minute = (start + offset).rem_euclid(1440) as u32;
+            (minute / 60, minute % 60)
+        }
     }
 
     #[test]
-    fn hour_ticks_label_true_hours_when_grid_starts_on_the_hour() {
-        // 24h from 00:00, every 2nd hour: offsets are exact multiples of 120.
-        let ticks = hour_ticks(0, 0, 1440, 2);
-        assert_eq!(ticks.first(), Some(&(0, 0)));
-        assert_eq!(ticks[1], (120, 2));
-        assert!(ticks.iter().all(|(off, h)| off % 120 == 0 && h % 2 == 0));
+    fn hour_ticks_label_whole_hours() {
+        assert_eq!(hour_ticks(360, 2, clock(0)), [(0, 0), (120, 2), (240, 4)]);
+        // Starting mid-hour, and past midnight.
+        assert_eq!(hour_ticks(120, 1, clock(30)), [(30, 1), (90, 2)]);
+        assert_eq!(hour_ticks(120, 1, clock(23 * 60 + 30)), [(30, 0), (90, 1)]);
     }
 
     #[test]
-    fn hour_ticks_track_whole_hours_when_grid_starts_mid_hour() {
-        // Grid begins 00:30 (an explicit --time 00:30 anchor). The first whole
-        // hour (01:00) is 30 minutes in, and every label sits a true hour later.
-        let ticks = hour_ticks(0, 30, 120, 1);
-        assert_eq!(ticks, vec![(30, 1), (90, 2)]);
-    }
-
-    #[test]
-    fn hour_ticks_wrap_past_midnight() {
-        // Start 23:30, 2 hours: whole hours at 00:00 (+30) and 01:00 (+90).
-        let ticks = hour_ticks(23, 30, 120, 1);
-        assert_eq!(ticks, vec![(30, 0), (90, 1)]);
+    fn hour_ticks_follow_a_clock_change() {
+        // 01:00 is followed by 03:00.
+        let spring = |offset: i64| clock(0)(if offset < 120 { offset } else { offset + 60 });
+        assert_eq!(
+            hour_ticks(300, 1, spring),
+            [(0, 0), (60, 1), (120, 3), (180, 4), (240, 5)]
+        );
     }
 }

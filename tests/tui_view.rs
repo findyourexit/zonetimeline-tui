@@ -9,7 +9,7 @@ mod support;
 use chrono::NaiveTime;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use zonetimeline_tui::core::model::{ComparisonModel, ViewMode};
+use zonetimeline_tui::core::model::ViewMode;
 use zonetimeline_tui::tui::palette::{Capability, Palette, Role};
 use zonetimeline_tui::tui::state::AppState;
 use zonetimeline_tui::tui::view::render_to_buffer_with_palette;
@@ -17,20 +17,18 @@ use zonetimeline_tui::tui::view::render_to_buffer_with_palette;
 /// A deterministic 6-zone, globe-spanning state with an explicit anchor (so no
 /// live "now" leaks into the render).
 fn fixed_state(nhours: u16) -> AppState {
-    let mut seed = support::fixture_seed();
-    seed.nhours = nhours;
+    let mut seed = support::fixture_session();
+    seed.nhours = Some(nhours);
     seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
-    seed.ordered_zones = vec![
-        "America/Los_Angeles".to_string(),
-        "America/New_York".to_string(),
-        "Europe/London".to_string(),
-        "Europe/Berlin".to_string(),
-        "Asia/Kolkata".to_string(),
-        "Australia/Sydney".to_string(),
-    ];
-    seed.base_zones = seed.ordered_zones.clone();
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    AppState::new(model, support::fixed_now())
+    seed.places = support::places(&[
+        "America/Los_Angeles",
+        "America/New_York",
+        "Europe/London",
+        "Europe/Berlin",
+        "Asia/Kolkata",
+        "Australia/Sydney",
+    ]);
+    support::state_at(seed, support::fixed_now())
 }
 
 /// Render into a fixed buffer and return the symbol grid.
@@ -322,14 +320,11 @@ fn map_view_shows_status_messages() {
 }
 
 #[test]
-fn long_zone_labels_keep_the_city() {
-    let mut state = fixed_state(24);
-    state
-        .add_zone("America/Argentina/Buenos_Aires".to_string())
-        .unwrap();
-    let rendered = render_symbols(&state, 120, 36);
-    // Once in the timeline gutter and once in the cursor inspector.
-    assert_eq!(rendered.matches("│Buenos_Aires").count(), 2);
+fn long_names_are_cut_with_an_ellipsis() {
+    let mut session = support::fixture_session();
+    session.places[0].name = Some("Client A/B support desk (London)".to_string());
+    let rendered = render_symbols(&support::state_at(session, support::fixed_now()), 120, 36);
+    assert!(rendered.contains("│Client A/B support …"));
 }
 
 #[test]
