@@ -38,7 +38,7 @@ Show
 # Open on the rendered timeline for a beat before interacting.
 Sleep 1.5s
 
-# Sweep the 30-minute cursor across the day; the At-cursor panel tracks it.
+# Sweep the cursor across the day in 30-minute steps; the At-cursor panel tracks it.
 Right@220ms 12
 Sleep 1s
 Left@220ms 12
