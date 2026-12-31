@@ -365,3 +365,152 @@ fn saving_keeps_a_symlinked_config_and_its_permissions() {
         0o600
     );
 }
+
+const COMMENTED: &str = r#"# My clocks
+version = 2
+
+[general]
+sort_mode = "manual" # my own order
+colour = "mauve"
+
+# Colleagues
+
+# Tokyo office
+[[places]]
+zone = "Asia/Tokyo"
+hours = '08:00-16:00' # early start
+
+# Works late
+[[places]]
+zone = "Asia/Dubai"
+
+# Family
+
+# Mum
+[[places]]
+name = "Mum"
+zone = "Europe/London"
+
+# The end
+"#;
+
+/// Save `change` to a file holding `text` and return what is then on disk,
+/// checking that it loads as exactly the changed config.
+fn saved(text: &str, change: impl FnOnce(&mut FileConfig)) -> String {
+    let dir = tempdir().unwrap();
+    let path = write(dir.path(), text);
+    let mut expected = load_file_config(&source(&path)).unwrap();
+    let mut store = Store::new(source(&path), expected.clone(), false);
+    change(&mut expected);
+    store.update(|file| *file = expected.clone()).unwrap();
+    assert_eq!(load_file_config(&source(&path)).unwrap(), expected);
+    fs::read_to_string(&path).unwrap()
+}
+
+#[test]
+fn saving_changes_only_the_lines_that_changed() {
+    let text = saved(COMMENTED, |file| {
+        file.general.sort_mode = Some(SortMode::LabelAsc);
+        file.places[0].hours = Some("10:00-18:00".parse().unwrap());
+    });
+    assert_eq!(
+        text,
+        COMMENTED
+            .replace("\"manual\"", "\"label_asc\"")
+            .replace("'08:00-16:00'", "\"10:00-18:00\"")
+    );
+}
+
+#[test]
+fn comments_follow_places_that_move() {
+    let text = saved(COMMENTED, |file| file.places.swap(1, 2));
+    let at = |needle: &str| text.find(needle).unwrap();
+    assert!(at("# Mum") < at("# Works late"));
+    assert!(at("# Works late\n[[places]]\nzone = \"Asia/Dubai\"") < at("# The end"));
+}
+
+#[test]
+fn removing_a_place_keeps_the_heading_above_it() {
+    let text = saved(COMMENTED, |file| {
+        file.places.remove(0);
+    });
+    assert!(
+        text.contains("# Colleagues\n\n# Works late\n[[places]]"),
+        "{text}"
+    );
+    assert!(!text.contains("Tokyo"), "{text}");
+
+    let text = saved(COMMENTED, |file| file.places.clear());
+    for heading in ["# My clocks", "# Colleagues", "# Family", "# The end"] {
+        assert!(text.contains(heading), "{heading} lost:\n{text}");
+    }
+}
+
+#[test]
+fn home_and_new_places_are_added_and_cleared_without_disturbing_the_rest() {
+    let mut with_home = saved(COMMENTED, |file| {
+        file.home = Some(Place::new("Asia/Dubai"));
+        file.places.push(Place::new("Asia/Seoul"));
+    });
+    assert!(with_home.contains("# My clocks") && with_home.contains("colour = \"mauve\""));
+    with_home = saved(&with_home, |file| {
+        file.home = None;
+        file.places.pop();
+    });
+    assert_eq!(with_home, COMMENTED);
+}
+
+#[test]
+fn inline_places_and_home_can_be_edited() {
+    let text = r#"version = 2
+home = { zone = "Asia/Dubai" } # base
+places = [{ zone = "Asia/Tokyo" }, { zone = "Asia/Dubai" }]
+"#;
+    let text = saved(text, |file| {
+        file.home = Some(Place::new("Asia/Tokyo"));
+        file.places.swap(0, 1);
+    });
+    assert!(text.contains("# base"), "{text}");
+}
+
+#[test]
+fn converting_version_1_keeps_comments_on_settings_that_remain() {
+    let text = saved(
+        "# My clocks\n[general]\nzones = [\"Asia/Tokyo\"]\nnhours = 24\n# Always the map\ndefault_view = \"map\"\n",
+        |file| file.places.push(Place::new("Asia/Dubai")),
+    );
+    assert!(
+        text.starts_with("version = 2\n\n# My clocks\n[general]"),
+        "{text}"
+    );
+    assert!(text.contains("# Always the map\ndefault_view"), "{text}");
+    assert!(!text.contains("zones ="), "{text}");
+    saved(VERSION_1, |file| file.places.push(Place::new("Asia/Dubai")));
+}
+
+#[test]
+fn edits_made_to_the_file_while_running_are_respected() {
+    let dir = tempdir().unwrap();
+    let path = write(dir.path(), COMMENTED);
+    let file = load_file_config(&source(&path)).unwrap();
+    let mut store = Store::new(source(&path), file, false);
+
+    fs::write(&path, "version = 2\n[[places]\n").unwrap();
+    assert!(store.update(|file| file.places.clear()).is_err());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "version = 2\n[[places]\n"
+    );
+
+    fs::write(
+        &path,
+        COMMENTED.replace("colour", "step_minutes = 5\ncolour"),
+    )
+    .unwrap();
+    store
+        .update(|file| file.general.sort_mode = Some(SortMode::LabelAsc))
+        .unwrap();
+    let reloaded = load_file_config(&source(&path)).unwrap();
+    assert_eq!(reloaded.general.step_minutes, Some(5));
+    assert_eq!(reloaded.general.sort_mode, Some(SortMode::LabelAsc));
+}

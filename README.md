@@ -171,7 +171,7 @@ Config discovery is asymmetric by design:
 - Reads check the new config first, then fall back to the legacy path.
 - Writes always target the new config unless `--config PATH` is specified.
 - `--config PATH` acts as both the load override and the save target.
-- Changes to your places, home and sort order are saved as you make them. The file is rewritten, so comments in it are not kept.
+- Changes to your places, home and sort order are saved as you make them. Your comments and layout in the file are kept.
 - Places given with `--zones` or `--zone` are for that session. Press <kbd>s</kbd> to keep them.
 - If the file has an error, the TUI opens with the defaults and never overwrites it.
 - `--reset` restores the defaults and keeps the old file as `config.toml.bak`.

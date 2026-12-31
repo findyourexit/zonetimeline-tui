@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - <kbd>Left</kbd> and <kbd>Right</kbd> now move 15 minutes instead of 30 ([#14](https://github.com/findyourexit/zonetimeline-tui/issues/14)). Set `step_minutes = 30` for the old behaviour.
-- Changes to your places, home and sort order are saved as you make them, instead of being lost unless you pressed <kbd>s</kbd>.
+- Changes to your places, home and sort order are saved as you make them, instead of being lost unless you pressed <kbd>s</kbd>. Comments in the config file are kept.
 - `--zones` now shows only the zones you list. It used to add places you had saved from the TUI. Zones given on the command line are no longer saved unless you press <kbd>s</kbd>.
 - The config file has a new format. Existing files are converted, and the original is kept as `config.toml.bak`. Earlier versions of `ztl` can't read the new format.
 - A config file with an error no longer stops the TUI: it opens with the defaults and leaves the file alone. `--plain` still reports the error and exits.

@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -23,6 +24,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::cli::Cli;
+use crate::config_edit;
 use crate::core::model::{DEFAULT_STEP_MINUTES, SessionConfig, SortMode, ViewMode};
 use crate::core::place::Place;
 use crate::core::timezones::parse_zone;
@@ -343,7 +345,8 @@ impl Store {
     }
 
     /// Apply `change` and write the file if that altered anything. Settings that
-    /// came from command-line flags are left as they are on disk.
+    /// came from command-line flags are left as they are on disk, as are comments
+    /// and anything else in the file that `change` did not touch.
     pub fn update(&mut self, change: impl FnOnce(&mut FileConfig)) -> Result<()> {
         if self.unreadable {
             bail!("Not saved: fix {} first", self.path.display());
@@ -351,7 +354,27 @@ impl Store {
         let mut file = self.file.clone();
         change(&mut file);
         if file != self.file {
-            write_config(&self.path, &file)?;
+            let text = match fs::read_to_string(&self.path) {
+                Ok(text) => {
+                    // It may have been edited since it was loaded.
+                    if parse_config(&text).is_err() {
+                        bail!("Not saved: fix {} first", self.path.display());
+                    }
+                    if is_version_1(&text) {
+                        back_up(&self.path)?;
+                        config_edit::convert_version_1(&text, &file)?
+                    } else {
+                        config_edit::apply_changes(&text, &self.file, &file)?
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => toml::to_string_pretty(&file)?,
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("failed to read config file {}", self.path.display())
+                    });
+                }
+            };
+            write_config(&self.path, &text)?;
             self.file = file;
         }
         Ok(())
@@ -366,7 +389,10 @@ pub fn reset_config(source: &ConfigSource) -> Result<Option<PathBuf>> {
         .exists()
         .then(|| back_up(&source.save_path))
         .transpose()?;
-    write_config(&source.save_path, &FileConfig::default())?;
+    write_config(
+        &source.save_path,
+        &toml::to_string_pretty(&FileConfig::default())?,
+    )?;
     Ok(backup)
 }
 
@@ -384,20 +410,15 @@ fn back_up(path: &Path) -> Result<PathBuf> {
     Ok(backup)
 }
 
-/// Write `file` to `path` in one step, so an interrupted save cannot leave half
+/// Write `text` to `path` in one step, so an interrupted save cannot leave half
 /// a config behind.
-fn write_config(path: &Path, file: &FileConfig) -> Result<()> {
+fn write_config(path: &Path, text: &str) -> Result<()> {
     // Write through a symlink rather than replacing it.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let context = || format!("failed to write config file {}", path.display());
 
-    let permissions = match fs::read_to_string(&target) {
-        Ok(existing) => {
-            if is_version_1(&existing) {
-                back_up(path)?;
-            }
-            Some(fs::metadata(&target).with_context(context)?.permissions())
-        }
+    let permissions = match fs::metadata(&target) {
+        Ok(metadata) => Some(metadata.permissions()),
         Err(_) => {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).with_context(|| {
@@ -409,7 +430,7 @@ fn write_config(path: &Path, file: &FileConfig) -> Result<()> {
     };
 
     let temporary = sibling(&target, &format!(".{}.tmp", std::process::id()));
-    let written = fs::write(&temporary, toml::to_string_pretty(file)?)
+    let written = fs::write(&temporary, text)
         .and_then(|()| match permissions {
             Some(permissions) => fs::set_permissions(&temporary, permissions),
             None => Ok(()),
