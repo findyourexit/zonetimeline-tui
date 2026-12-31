@@ -407,11 +407,6 @@ fn dirty_edit_actions_clear_stale_status() {
     state.add_zone("Asia/Tokyo".to_string()).unwrap();
     assert_eq!(state.status, None);
 
-    // move_zone_up clears status even in non-Manual mode (no-op but status cleared)
-    state.status = Some("Saved config".to_string());
-    state.move_zone_up(state.selected_zone);
-    assert_eq!(state.status, None);
-
     // update_window takes an ordered_zones index, not unified index
     state.status = Some("Saved config".to_string());
     state.update_window(0, "08:00-16:00").unwrap();
@@ -440,18 +435,19 @@ fn opening_a_modal_hides_help_and_keeps_modal_state_active() {
 }
 
 #[test]
-fn noop_edit_attempts_clear_stale_status() {
+fn moving_a_zone_outside_manual_sort_explains_why() {
     let model = ComparisonModel::build(support::fixture_seed(), support::fixed_now()).unwrap();
     let mut state = AppState::new(model, support::fixed_now());
+    assert_ne!(state.sort_mode, SortMode::Manual);
 
-    state.status = Some("Saved config".to_string());
-    state.move_zone_up(0);
-    assert_eq!(state.status, None);
+    state.move_zone_up(2);
+    assert!(state.status.take().unwrap().contains("Manual sort"));
+    state.move_zone_down(1);
+    assert!(state.status.take().unwrap().contains("Manual sort"));
+}
 
-    state.status = Some("Saved config".to_string());
-    state.move_zone_down(state.model.zones.len().saturating_sub(1));
-    assert_eq!(state.status, None);
-
+#[test]
+fn noop_edit_attempts_clear_stale_status() {
     let single_zone_model = ComparisonModel::from_session(
         SessionConfig {
             base_zones: vec!["UTC".to_string()],
@@ -1952,13 +1948,87 @@ fn help_overlay_renders_at_80x24() {
 }
 
 #[test]
-fn cursor_starts_at_anchor_column() {
+fn cursor_starts_on_the_current_minute() {
     let mut seed = support::fixture_seed();
     seed.nhours = 24;
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    assert_eq!(state.cursor_minutes, 12 * 60); // (nhours / 2) * 60
-    assert_eq!(state.cursor_minutes / 60, 12);
+    let now = support::fixed_now() + ChronoDuration::minutes(8);
+    let model = ComparisonModel::build(seed, now).unwrap();
+    let state = AppState::new(model, now);
+    assert_eq!(state.cursor_instant(), now);
+}
+
+#[test]
+fn untouched_cursor_follows_the_clock_across_the_hour() {
+    let now = support::fixed_now();
+    let model = ComparisonModel::build(support::fixture_seed(), now).unwrap();
+    let mut state = AppState::new(model, now);
+
+    let later = now + ChronoDuration::minutes(31);
+    state.refresh_now(later).unwrap();
+    assert_eq!(state.cursor_instant(), later);
+}
+
+#[test]
+fn placed_cursor_keeps_its_instant_across_the_hour() {
+    let now = support::fixed_now();
+    let model = ComparisonModel::build(support::fixture_seed(), now).unwrap();
+    let mut state = AppState::new(model, now);
+    state.focus_right();
+    state.focus_right();
+    let placed = state.cursor_instant();
+    assert_eq!(placed, now + ChronoDuration::minutes(60));
+
+    state
+        .refresh_now(now + ChronoDuration::minutes(31))
+        .unwrap();
+    assert_eq!(state.cursor_instant(), placed);
+
+    // `n` returns to the live clock and resumes following it.
+    state.jump_to_now();
+    let later = now + ChronoDuration::minutes(95);
+    state.refresh_now(later).unwrap();
+    assert_eq!(state.cursor_instant(), later);
+}
+
+#[test]
+fn fixed_time_cursor_keeps_its_time_of_day_when_the_date_rolls_over() {
+    let mut seed = support::fixture_seed();
+    seed.anchor_time = chrono::NaiveTime::from_hms_opt(14, 30, 0);
+    let now = support::fixed_now();
+    let model = ComparisonModel::build(seed, now).unwrap();
+    let mut state = AppState::new(model, now);
+    let before = state.cursor_instant();
+
+    state.refresh_now(now + ChronoDuration::days(1)).unwrap();
+    assert_eq!(state.cursor_instant(), before + ChronoDuration::days(1));
+}
+
+#[test]
+fn stepping_from_an_odd_minute_lands_on_half_hours() {
+    let now = support::fixed_now() + ChronoDuration::minutes(8); // 12:38
+    let model = ComparisonModel::build(support::fixture_seed(), now).unwrap();
+    let mut state = AppState::new(model, now);
+    state.focus_right();
+    assert_eq!(state.cursor_instant().format("%H:%M").to_string(), "13:00");
+    state.jump_to_now();
+    state.focus_left();
+    assert_eq!(state.cursor_instant().format("%H:%M").to_string(), "12:30");
+}
+
+#[test]
+fn picker_matches_city_names_typed_with_spaces() {
+    use zonetimeline_tui::tui::forms::{build_picker_entries, refilter};
+    let entries = build_picker_entries(support::fixed_now());
+    let names = |filter: &str| -> Vec<&str> {
+        refilter(&entries, filter)
+            .into_iter()
+            .filter(|&i| entries[i].name != "local") // depends on the host's zone
+            .map(|i| entries[i].name.as_str())
+            .collect()
+    };
+    for filter in ["new york", "New_York", "york new ", "America/New_York"] {
+        assert_eq!(names(filter), ["America/New_York"], "filter {filter:?}");
+    }
 }
 
 #[test]
@@ -1975,7 +2045,7 @@ fn cursor_steps_by_half_hour_and_clamps() {
 }
 
 #[test]
-fn jump_to_now_snaps_cursor_to_now_column() {
+fn jump_to_now_moves_cursor_to_the_current_minute() {
     let mut seed = support::fixture_seed();
     seed.nhours = 24;
     // fixture anchor_time = None => AnchorSpec::Now => a slot carries current_minute_offset
@@ -1983,7 +2053,7 @@ fn jump_to_now_snaps_cursor_to_now_column() {
     let mut state = AppState::new(model, support::fixed_now());
     state.cursor_minutes = 0;
     state.jump_to_now();
-    assert_eq!(state.cursor_minutes / 60, 12); // anchor / now column
+    assert_eq!(state.cursor_instant(), support::fixed_now());
 }
 
 #[test]

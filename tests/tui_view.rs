@@ -314,6 +314,25 @@ fn map_view_draws_frame_markers_and_coastline() {
 }
 
 #[test]
+fn map_view_shows_status_messages() {
+    let mut state = fixed_map_state();
+    state.status = Some("zone already present: Asia/Tokyo".to_string());
+    let rendered = render_symbols(&state, 80, 24);
+    assert!(rendered.contains("zone already present: Asia/Tokyo"));
+}
+
+#[test]
+fn long_zone_labels_keep_the_city() {
+    let mut state = fixed_state(24);
+    state
+        .add_zone("America/Argentina/Buenos_Aires".to_string())
+        .unwrap();
+    let rendered = render_symbols(&state, 120, 36);
+    // Once in the timeline gutter and once in the cursor inspector.
+    assert_eq!(rendered.matches("│Buenos_Aires").count(), 2);
+}
+
+#[test]
 fn map_view_shades_day_and_night_in_truecolor() {
     use ratatui::style::Color;
     let state = fixed_map_state();

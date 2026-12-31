@@ -25,6 +25,9 @@ use crate::tui::forms::{Modal, Pane, TIME_SLOTS, build_picker_entries, refilter}
 /// Cursor movement granularity in minutes (half-hour steps).
 pub const STEP_MINUTES: i64 = 30;
 
+/// Shown when a zone move is attempted while the list is sorted automatically.
+const MOVE_NEEDS_MANUAL_SORT: &str = "Zones only move in Manual sort (press o to change)";
+
 /// Central application state for the TUI session.
 ///
 /// Holds the comparison model, cursor positions (hour and zone), the current
@@ -35,7 +38,11 @@ pub struct AppState {
     pub session: SessionConfig,
     pub model: ComparisonModel,
     pub now_utc: DateTime<Utc>,
+    /// Cursor position in minutes from the start of the first timeline slot.
     pub cursor_minutes: i64,
+    /// Whether the cursor tracks the live clock. True until the user moves it,
+    /// and again after [`jump_to_now`](AppState::jump_to_now).
+    pub follow_now: bool,
     pub selected_zone: usize,
     pub show_help: bool,
     pub status: Option<String>,
@@ -51,15 +58,19 @@ pub struct AppState {
 impl AppState {
     /// Create a new `AppState` from a freshly-built model.
     ///
-    /// Initializes the cursor to the anchor column (offset 0), expressed in
-    /// minutes, and sets the zone cursor to the first row (UTC).
+    /// Places the cursor on the current minute when the anchor is live, or on
+    /// the anchor itself for an explicit `--time`, and sets the zone cursor to
+    /// the first row (UTC).
     pub fn new(model: ComparisonModel, now_utc: DateTime<Utc>) -> Self {
-        let anchor_slot = model
-            .timeline_slots
-            .iter()
-            .position(|slot| slot.offset_hours == 0)
-            .unwrap_or(0);
-        let cursor_minutes = (anchor_slot as i64) * 60;
+        let live_minutes = live_cursor_minutes(&model);
+        let cursor_minutes = live_minutes.unwrap_or_else(|| {
+            let anchor_slot = model
+                .timeline_slots
+                .iter()
+                .position(|slot| slot.offset_hours == 0)
+                .unwrap_or(0);
+            anchor_slot as i64 * 60
+        });
 
         let sort_mode = model.session().sort_mode;
         let view = model.session().default_view;
@@ -70,6 +81,7 @@ impl AppState {
             model,
             now_utc,
             cursor_minutes,
+            follow_now: live_minutes.is_some(),
             selected_zone: 0,
             show_help: false,
             status: None,
@@ -126,30 +138,28 @@ impl AppState {
         (total - STEP_MINUTES).max(0)
     }
 
-    /// Move the cursor one step (`STEP_MINUTES`) to the left (clamped at 0).
+    /// Move the cursor to the previous `STEP_MINUTES` boundary (clamped at 0).
     pub fn focus_left(&mut self) {
-        self.cursor_minutes = (self.cursor_minutes - STEP_MINUTES).max(0);
+        self.follow_now = false;
+        self.cursor_minutes = (self.cursor_minutes - 1).max(0) / STEP_MINUTES * STEP_MINUTES;
     }
 
-    /// Move the cursor one step (`STEP_MINUTES`) to the right (clamped at the last column).
+    /// Move the cursor to the next `STEP_MINUTES` boundary (stopping at the last column).
     pub fn focus_right(&mut self) {
-        self.cursor_minutes = (self.cursor_minutes + STEP_MINUTES).min(self.cursor_max_minutes());
+        self.follow_now = false;
+        let next = (self.cursor_minutes / STEP_MINUTES + 1) * STEP_MINUTES;
+        if next <= self.cursor_max_minutes() {
+            self.cursor_minutes = next;
+        }
     }
 
-    /// Jump the cursor to the column containing "now" (snapped to `STEP_MINUTES`).
+    /// Jump the cursor to the current minute and keep it there as time passes.
     /// With a fixed `--time` anchor there is no live "now", so this is a no-op
     /// that surfaces a brief status message instead.
     pub fn jump_to_now(&mut self) {
-        if let Some((idx, slot)) = self
-            .model
-            .timeline_slots
-            .iter()
-            .enumerate()
-            .find(|(_, s)| s.current_minute_offset.is_some())
-        {
-            let within = i64::from(slot.current_minute_offset.unwrap_or(0));
-            let snapped = (within / STEP_MINUTES) * STEP_MINUTES;
-            self.cursor_minutes = ((idx as i64) * 60 + snapped).min(self.cursor_max_minutes());
+        if let Some(minutes) = live_cursor_minutes(&self.model) {
+            self.cursor_minutes = minutes;
+            self.follow_now = true;
             self.status = None;
         } else {
             self.status = Some("No live 'now' with a fixed --time".to_string());
@@ -541,7 +551,7 @@ impl AppState {
     pub fn move_zone_up(&mut self, unified_index: usize) {
         // Only works in Manual mode
         if self.sort_mode != SortMode::Manual {
-            self.status = None;
+            self.status = Some(MOVE_NEEDS_MANUAL_SORT.to_string());
             return;
         }
 
@@ -577,7 +587,7 @@ impl AppState {
     pub fn move_zone_down(&mut self, unified_index: usize) {
         // Only works in Manual mode
         if self.sort_mode != SortMode::Manual {
-            self.status = None;
+            self.status = Some(MOVE_NEEDS_MANUAL_SORT.to_string());
             return;
         }
 
@@ -636,11 +646,23 @@ impl AppState {
     }
 
     /// Replace the session, rebuild the model, and re-clamp cursors.
+    ///
+    /// A live timeline slides forward every hour, so a cursor the user has
+    /// placed keeps its instant rather than its column.
     fn apply_session(&mut self, session: SessionConfig) -> Result<()> {
         let model = ComparisonModel::rebuild(session, self.now_utc)?;
+        let cursor_instant = self.cursor_instant();
         self.session = model.session().clone();
         self.model = model;
-        self.cursor_minutes = self.cursor_minutes.min(self.cursor_max_minutes());
+        if let Some(live_minutes) = live_cursor_minutes(&self.model) {
+            self.cursor_minutes = if self.follow_now {
+                live_minutes
+            } else {
+                (cursor_instant - self.model.timeline_slots[0].start_utc)
+                    .num_minutes()
+                    .clamp(0, self.cursor_max_minutes())
+            };
+        }
         self.recompute_display_order();
         // Clamp selected_zone to valid unified range
         let max_unified = self.display_order.len();
@@ -700,6 +722,18 @@ impl AppState {
         let max = self.display_order.len();
         self.selected_zone = self.selected_zone.min(max);
     }
+}
+
+/// Minutes from the first slot to the live "now", or `None` for a fixed anchor.
+fn live_cursor_minutes(model: &ComparisonModel) -> Option<i64> {
+    model
+        .timeline_slots
+        .iter()
+        .enumerate()
+        .find_map(|(idx, slot)| {
+            slot.current_minute_offset
+                .map(|minute| idx as i64 * 60 + i64::from(minute))
+        })
 }
 
 /// Re-order `base_zones` and `extra_zones` to match the canonical `ordered_zones`
