@@ -24,7 +24,10 @@ Type "unset NO_COLOR; export COLORTERM=truecolor"
 Enter
 Type "clear"
 Enter
-Type "ztl -c tapes/manage.toml"
+# Edits save as they happen, so work on a copy.
+Type "cp tapes/manage.toml /tmp/ztl-manage.toml; clear"
+Enter
+Type "ztl -c /tmp/ztl-manage.toml"
 Enter
 Sleep 2s
 Show

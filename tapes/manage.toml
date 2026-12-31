@@ -2,10 +2,24 @@
 # so the add / reorder / edit / remove flow is easy to follow. The tape adds
 # Asia/Tokyo, so it is deliberately absent here.
 
+version = 2
+
 [general]
-zones = ["America/New_York", "Europe/London", "Asia/Kolkata"]
-nhours = 24
+step_minutes = 30
 
 [overlap]
 default_window = "09:00-17:00"
+default_days = "daily" # so a recording made at a weekend still shows working hours
 shoulder_hours = 1
+
+[home]
+zone = "UTC"
+
+[[places]]
+zone = "America/New_York"
+
+[[places]]
+zone = "Europe/London"
+
+[[places]]
+zone = "Asia/Kolkata"
