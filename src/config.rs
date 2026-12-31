@@ -1,4 +1,4 @@
-//! Configuration loading, saving, and merging with CLI overrides.
+//! Configuration loading, migration, saving, and merging with CLI overrides.
 //!
 //! Resolution order (highest priority first):
 //!
@@ -8,32 +8,36 @@
 //! 4. **Legacy path** -- `<config_dir>/zonetimeline/config` (read-only fallback)
 //! 5. **Built-in defaults**
 //!
-//! Writes always target the new-style path (or the explicit path), so a
-//! legacy config is silently migrated on the first save.
+//! Writes always target the new-style path (or the explicit path). Files written
+//! before version 2 are converted on load, and copied to `<name>.bak` before they
+//! are first overwritten.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use chrono::NaiveTime;
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::cli::Cli;
-use crate::core::model::{SortMode, ViewMode};
+use crate::core::model::{DEFAULT_STEP_MINUTES, SessionConfig, SortMode, ViewMode};
+use crate::core::place::Place;
+use crate::core::timezones::parse_zone;
+use crate::core::windows::{Weekdays, WorkWindow};
 
-/// Fallback zone list when neither CLI nor config supplies one.
-pub const DEFAULT_ZONES: [&str; 3] = ["local", "America/New_York", "Europe/London"];
-/// Default number of hours shown on the timeline.
+/// Format version written to the config file.
+pub const CONFIG_VERSION: u32 = 2;
+/// Zones shown when neither CLI nor config supplies any.
+pub const DEFAULT_ZONES: [&str; 4] = ["UTC", "local", "America/New_York", "Europe/London"];
+/// Hours shown by `--plain` unless configured.
 pub const DEFAULT_NHOURS: u16 = 24;
-/// Default work-window range used for overlap highlighting.
-pub const DEFAULT_WINDOW: &str = "09:00-17:00";
+/// Longest step accepted for `step_minutes`.
+const MAX_STEP_MINUTES: u16 = 12 * 60;
 
 /// Pair of filesystem paths used to locate config files.
-///
-/// `new_config_path` is the canonical TOML location; `legacy_config_path`
-/// points to the older plain-text format for backwards compatibility.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigRoots {
     /// Canonical path: `<config_dir>/zonetimeline-tui/config.toml`.
@@ -71,8 +75,7 @@ impl ConfigRoots {
 /// Resolved read/write paths for the current session.
 ///
 /// `load_path` may differ from `save_path` when reading from the legacy
-/// location -- saves always go to the new-style path so that legacy configs
-/// are migrated automatically.
+/// location -- saves always go to the new-style path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigSource {
     /// Where to read from (`None` when no config file exists yet).
@@ -92,36 +95,30 @@ impl ConfigSource {
 }
 
 /// On-disk TOML representation of the configuration file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileConfig {
+    /// Format version.
+    pub version: u32,
     /// `[general]` table.
     pub general: GeneralConfig,
     /// `[overlap]` table.
     pub overlap: OverlapConfig,
+    /// `[home]` table: the place times are compared against.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<Place>,
+    /// `[[places]]` in the user's own order. Empty means the built-in defaults.
+    pub places: Vec<Place>,
 }
 
-impl FileConfig {
-    /// Construct a `FileConfig` from individual field groups.
-    pub fn from_parts(
-        zones: Vec<String>,
-        extra: Vec<String>,
-        nhours: Option<u16>,
-        window: String,
-        work_hours: BTreeMap<String, String>,
-    ) -> Self {
+impl Default for FileConfig {
+    fn default() -> Self {
         Self {
-            general: GeneralConfig {
-                zones,
-                zone: extra,
-                nhours,
-                ..GeneralConfig::default()
-            },
-            overlap: OverlapConfig {
-                default_window: window,
-                work_hours,
-                shoulder_hours: default_shoulder_hours(),
-            },
+            version: CONFIG_VERSION,
+            general: GeneralConfig::default(),
+            overlap: OverlapConfig::default(),
+            home: None,
+            places: Vec::new(),
         }
     }
 }
@@ -130,105 +127,137 @@ impl FileConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GeneralConfig {
-    /// Primary zone list (`zones = [...]` in TOML).
-    pub zones: Vec<String>,
-    /// Additional zones appended after `zones` (`zone = [...]` in TOML).
-    pub zone: Vec<String>,
-    /// Persisted display order (may diverge from `zones + zone` after user reorder).
-    pub ordered_zones: Vec<String>,
-    /// Number of hours visible on the timeline.
+    /// Hours visible, centred on the current instant; unset shows the home day.
     pub nhours: Option<u16>,
-    /// Fixed anchor time (`HH:MM`); `None` means "now".
+    /// Minutes moved by one press of left or right.
+    pub step_minutes: Option<u16>,
+    /// Fixed starting time (`HH:MM` UTC); unset means "now".
     pub anchor_time: Option<String>,
     /// Plain-text output width override.
     pub width: Option<u16>,
     /// If `true`, skip the TUI and use plain-text output.
     pub plain: bool,
-    /// Zone sort strategy.
+    /// Row sort strategy.
     pub sort_mode: Option<SortMode>,
-    /// View the TUI opens in (`timeline` or `map`); `None` uses the default.
+    /// View the TUI opens in (`timeline` or `map`).
     pub default_view: Option<ViewMode>,
 }
 
-/// `[overlap]` section -- controls work-window highlighting.
+/// `[overlap]` section -- working hours for places without their own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OverlapConfig {
-    /// Fallback work window applied to zones without a per-zone override.
-    #[serde(default = "default_window")]
-    pub default_window: String,
-    /// Per-zone work-window overrides keyed by IANA timezone name.
-    pub work_hours: BTreeMap<String, String>,
-    /// Hours of "shoulder" time rendered around each work window.
-    #[serde(default = "default_shoulder_hours")]
+    /// Working hours.
+    pub default_window: WorkWindow,
+    /// Working days.
+    pub default_days: Weekdays,
+    /// Hours of "shoulder" time around each shift.
     pub shoulder_hours: u16,
-}
-
-/// Default shoulder hours (1 hour on each side of the work window).
-pub fn default_shoulder_hours() -> u16 {
-    1
 }
 
 impl Default for OverlapConfig {
     fn default() -> Self {
         Self {
-            default_window: default_window(),
-            work_hours: BTreeMap::new(),
-            shoulder_hours: default_shoulder_hours(),
+            default_window: WorkWindow::default(),
+            default_days: Weekdays::default(),
+            shoulder_hours: 1,
         }
     }
 }
 
-/// Fully resolved, ready-to-use configuration produced by merging file +
-/// CLI. This is the value handed to the app/TUI layer.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SessionSeed {
-    /// Primary zone list (from `--zones` or config `zones`).
-    pub base_zones: Vec<String>,
-    /// Extra zones appended via `--zone` or config `zone = [...]`.
-    pub extra_zones: Vec<String>,
-    /// Display order after merge and dedup.
-    pub ordered_zones: Vec<String>,
-    /// Timeline span in hours.
-    pub nhours: u16,
-    /// Fixed anchor time; `None` means "now".
-    pub anchor_time: Option<NaiveTime>,
-    /// Plain-text output width override.
-    pub width: Option<u16>,
-    /// Skip the TUI and render plain text.
-    pub plain: bool,
-    /// Path where config will be saved on exit.
-    pub save_path: PathBuf,
-    /// Fallback work window for overlap highlighting.
-    pub default_window: String,
-    /// Per-zone work-window overrides.
-    pub work_hours: BTreeMap<String, String>,
-    /// Shoulder hours around work windows.
-    pub shoulder_hours: u16,
-    /// How zones are sorted in the display.
-    pub sort_mode: SortMode,
-    /// View the TUI opens in (timeline or map).
-    pub default_view: ViewMode,
+/// The format used before version 2: zones as strings, hours keyed by zone.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FileConfigV1 {
+    general: GeneralConfigV1,
+    overlap: OverlapConfigV1,
 }
 
-/// Return the default work-window string.
-pub fn default_window() -> String {
-    DEFAULT_WINDOW.to_string()
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct GeneralConfigV1 {
+    zones: Vec<String>,
+    zone: Vec<String>,
+    ordered_zones: Vec<String>,
+    #[serde(flatten)]
+    rest: GeneralConfig,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct OverlapConfigV1 {
+    default_window: Option<String>,
+    work_hours: BTreeMap<String, String>,
+    shoulder_hours: Option<u16>,
+}
+
+impl TryFrom<FileConfigV1> for FileConfig {
+    type Error = anyhow::Error;
+
+    fn try_from(old: FileConfigV1) -> Result<Self> {
+        let GeneralConfigV1 {
+            zones,
+            zone,
+            ordered_zones,
+            mut rest,
+        } = old.general;
+        // Version 1 always wrote its default of 24; version 2 shows the home day.
+        rest.nhours = rest.nhours.filter(|&hours| hours != 24);
+
+        let mut listed = if ordered_zones.is_empty() {
+            [zones, zone].concat()
+        } else {
+            ordered_zones
+        };
+        // The UTC row used to be built in, whatever the list said.
+        listed.retain(|zone| !matches!(zone.trim().to_ascii_uppercase().as_str(), "UTC" | "GMT"));
+        let mut places = Vec::with_capacity(listed.len() + 1);
+        if !listed.is_empty() {
+            places.push(Place::new("UTC"));
+        }
+        for zone in listed {
+            let hours = old
+                .overlap
+                .work_hours
+                .get(&zone)
+                .map(|hours| hours.parse())
+                .transpose()?;
+            places.push(Place {
+                hours,
+                ..Place::new(zone)
+            });
+        }
+
+        let defaults = OverlapConfig::default();
+        Ok(Self {
+            general: rest,
+            overlap: OverlapConfig {
+                default_window: match old.overlap.default_window.as_deref() {
+                    None | Some("") => defaults.default_window,
+                    Some(window) => window.parse()?,
+                },
+                default_days: defaults.default_days,
+                shoulder_hours: old
+                    .overlap
+                    .shoulder_hours
+                    .unwrap_or(defaults.shoulder_hours),
+            },
+            places,
+            ..Self::default()
+        })
+    }
 }
 
 /// Determine where to read and write configuration.
 ///
 /// If an explicit path is given (via `--config`), it is used for both read
 /// and write. Otherwise the new-style path is preferred for reading, with a
-/// fallback to the legacy path. Writes always target the new-style path so
-/// that legacy configs are transparently migrated on save.
+/// fallback to the legacy path.
 pub fn locate_config(explicit: Option<PathBuf>, roots: &ConfigRoots) -> ConfigSource {
-    // Explicit --config flag: use the same path for both read and write.
     if let Some(path) = explicit {
         return ConfigSource::new(Some(path.clone()), path);
     }
 
-    // Prefer new path; fall back to legacy path for reading only.
     let load_path = if roots.new_config_path.exists() {
         Some(roots.new_config_path.clone())
     } else if roots.legacy_config_path.exists() {
@@ -237,160 +266,205 @@ pub fn locate_config(explicit: Option<PathBuf>, roots: &ConfigRoots) -> ConfigSo
         None
     };
 
-    // Save always goes to the new-style path (migrates legacy on first write).
     ConfigSource::new(load_path, roots.new_config_path.clone())
 }
 
-/// Read and parse the TOML config file. Returns defaults when no file exists.
+/// Read, convert and validate the config file. Returns defaults when there is none.
 pub fn load_file_config(source: &ConfigSource) -> Result<FileConfig> {
-    let Some(path) = source.load_path.as_ref() else {
+    let Some(path) = source.load_path.as_ref().filter(|path| path.exists()) else {
         return Ok(FileConfig::default());
     };
-
-    if !path.exists() {
-        return Ok(FileConfig::default());
-    }
-
     let raw = fs::read_to_string(path)
         .with_context(|| format!("failed to read config file {}", path.display()))?;
-    let file: FileConfig = toml::from_str(&raw)
-        .with_context(|| format!("failed to parse config file {}", path.display()))?;
+    parse_config(&raw).with_context(|| format!("failed to parse config file {}", path.display()))
+}
 
-    if let Some(anchor_time) = file.general.anchor_time.as_deref() {
-        NaiveTime::parse_from_str(anchor_time, "%H:%M")
-            .with_context(|| format!("failed to parse config file {}", path.display()))?;
+/// Whether `raw` predates the `version` key.
+fn is_version_1(raw: &str) -> bool {
+    raw.parse::<toml::Table>()
+        .is_ok_and(|table| !table.contains_key("version"))
+}
+
+fn parse_config(raw: &str) -> Result<FileConfig> {
+    let file = if is_version_1(raw) {
+        toml::from_str::<FileConfigV1>(raw)?.try_into()?
+    } else {
+        toml::from_str::<FileConfig>(raw)?
+    };
+    if file.version != CONFIG_VERSION {
+        bail!(
+            "config version {} is not supported by this version of ztl",
+            file.version
+        );
     }
-
+    if let Some(time) = &file.general.anchor_time {
+        NaiveTime::parse_from_str(time, "%H:%M")
+            .with_context(|| format!("invalid anchor_time {time:?}"))?;
+    }
+    if let Some(step) = file.general.step_minutes
+        && !(1..=MAX_STEP_MINUTES).contains(&step)
+    {
+        bail!("step_minutes must be between 1 and {MAX_STEP_MINUTES}");
+    }
+    for place in file.home.iter().chain(&file.places) {
+        parse_zone(&place.zone)?;
+    }
     Ok(file)
 }
 
-/// Persist the current session back to `session.save_path` as TOML.
-///
-/// UTC/GMT zones are stripped before writing because they are always
-/// available implicitly.
-pub fn save_session(session: &crate::core::model::SessionConfig) -> Result<()> {
-    let filter_utc = |zones: &[String]| -> Vec<String> {
-        zones
-            .iter()
-            .filter(|z| {
-                !z.trim().eq_ignore_ascii_case("utc") && !z.trim().eq_ignore_ascii_case("gmt")
-            })
-            .cloned()
-            .collect()
-    };
-
-    let file = FileConfig {
-        general: GeneralConfig {
-            zones: filter_utc(&session.base_zones),
-            zone: filter_utc(&session.extra_zones),
-            ordered_zones: filter_utc(&session.ordered_zones),
-            nhours: Some(session.nhours),
-            anchor_time: match session.anchor {
-                crate::core::model::AnchorSpec::Now => None,
-                crate::core::model::AnchorSpec::Explicit(time) => {
-                    Some(time.format("%H:%M").to_string())
-                }
-            },
-            width: session.width,
-            plain: session.plain,
-            sort_mode: Some(session.sort_mode),
-            default_view: Some(session.default_view),
-        },
-        overlap: OverlapConfig {
-            default_window: session.default_window.clone(),
-            work_hours: session.work_hours.clone(),
-            shoulder_hours: session.shoulder_hours,
-        },
-    };
-
-    if let Some(parent) = session.save_path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create config directory {}", parent.display()))?;
-    }
-
-    fs::write(&session.save_path, toml::to_string_pretty(&file)?).with_context(|| {
-        format!(
-            "failed to write config file {}",
-            session.save_path.display()
-        )
-    })?;
-    Ok(())
+/// The config file as last read or written, and whether it may be written.
+#[derive(Debug, Clone)]
+pub struct Store {
+    path: PathBuf,
+    file: FileConfig,
+    /// The file on disk could not be read, so it must not be overwritten.
+    unreadable: bool,
+    /// Places came from the command line, so edits stay in this session.
+    pub session_only: bool,
 }
 
-/// Merge file-based config with CLI overrides to produce a [`SessionSeed`].
-///
-/// CLI values take precedence; file values fill in whatever the CLI didn't
-/// specify; built-in defaults cover the rest.
-pub fn merge_with_cli(cli: &Cli, file: FileConfig, source: ConfigSource) -> SessionSeed {
-    let anchor_time = cli.time.or_else(|| {
-        file.general
-            .anchor_time
-            .as_deref()
-            .and_then(|value| NaiveTime::parse_from_str(value, "%H:%M").ok())
-    });
-    let zones = if cli.zones.is_empty() {
-        file.general.zones
-    } else {
-        cli.zones.clone()
-    };
-    let extra = if cli.zone.is_empty() {
-        file.general.zone
-    } else {
-        cli.zone.clone()
-    };
-
-    // Preserve the persisted display order only when the user hasn't
-    // overridden zones on the CLI; otherwise rebuild from the new lists.
-    let mut ordered_zones =
-        if cli.zones.is_empty() && cli.zone.is_empty() && !file.general.ordered_zones.is_empty() {
-            file.general.ordered_zones.clone()
-        } else {
-            let mut ordered_zones = zones.clone();
-            ordered_zones.extend(extra.clone());
-            ordered_zones
-        };
-    if ordered_zones.is_empty() {
-        ordered_zones = DEFAULT_ZONES
-            .iter()
-            .map(|zone| (*zone).to_string())
-            .collect();
+impl Store {
+    /// A store for `file`, as loaded from `source`.
+    pub fn new(source: ConfigSource, file: FileConfig, session_only: bool) -> Self {
+        Self {
+            path: source.save_path,
+            file,
+            unreadable: false,
+            session_only,
+        }
     }
 
-    // UTC/GMT are always synthesised by the TUI, so strip them from all
-    // zone lists to avoid duplicates.
-    let filter_utc = |v: &mut Vec<String>| {
-        v.retain(|z| !z.trim().eq_ignore_ascii_case("utc") && !z.trim().eq_ignore_ascii_case("gmt"))
+    /// A store that refuses every write, for a config file that failed to load.
+    pub fn unreadable(source: ConfigSource) -> Self {
+        Self {
+            unreadable: true,
+            ..Self::new(source, FileConfig::default(), false)
+        }
+    }
+
+    /// Apply `change` and write the file if that altered anything. Settings that
+    /// came from command-line flags are left as they are on disk.
+    pub fn update(&mut self, change: impl FnOnce(&mut FileConfig)) -> Result<()> {
+        if self.unreadable {
+            bail!("Not saved: fix {} first", self.path.display());
+        }
+        let mut file = self.file.clone();
+        change(&mut file);
+        if file != self.file {
+            write_config(&self.path, &file)?;
+            self.file = file;
+        }
+        Ok(())
+    }
+}
+
+/// Replace the saved config with defaults, keeping the old file as a backup.
+/// Returns the backup path if there was a file to back up.
+pub fn reset_config(source: &ConfigSource) -> Result<Option<PathBuf>> {
+    let backup = source
+        .save_path
+        .exists()
+        .then(|| back_up(&source.save_path))
+        .transpose()?;
+    write_config(&source.save_path, &FileConfig::default())?;
+    Ok(backup)
+}
+
+/// `config.toml` -> `config.toml<suffix>`.
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().map_or_else(OsString::new, OsString::from);
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+fn back_up(path: &Path) -> Result<PathBuf> {
+    let backup = sibling(path, ".bak");
+    fs::copy(path, &backup)
+        .with_context(|| format!("failed to back up config to {}", backup.display()))?;
+    Ok(backup)
+}
+
+/// Write `file` to `path` in one step, so an interrupted save cannot leave half
+/// a config behind.
+fn write_config(path: &Path, file: &FileConfig) -> Result<()> {
+    // Write through a symlink rather than replacing it.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let context = || format!("failed to write config file {}", path.display());
+
+    let permissions = match fs::read_to_string(&target) {
+        Ok(existing) => {
+            if is_version_1(&existing) {
+                back_up(path)?;
+            }
+            Some(fs::metadata(&target).with_context(context)?.permissions())
+        }
+        Err(_) => {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).with_context(|| {
+                    format!("failed to create config directory {}", parent.display())
+                })?;
+            }
+            None
+        }
     };
-    filter_utc(&mut ordered_zones);
 
-    let mut base_zones = zones;
-    let mut extra_zones = extra;
-    filter_utc(&mut base_zones);
-    filter_utc(&mut extra_zones);
+    let temporary = sibling(&target, &format!(".{}.tmp", std::process::id()));
+    let written = fs::write(&temporary, toml::to_string_pretty(file)?)
+        .and_then(|()| match permissions {
+            Some(permissions) => fs::set_permissions(&temporary, permissions),
+            None => Ok(()),
+        })
+        .and_then(|()| fs::rename(&temporary, &target));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written.with_context(context)
+}
 
-    let nhours = cli.nhours.or(file.general.nhours).unwrap_or(DEFAULT_NHOURS);
+/// The built-in list, without a second row for a zone this computer is already in.
+fn default_places() -> Vec<Place> {
+    let local = parse_zone("local").ok();
+    DEFAULT_ZONES
+        .into_iter()
+        .filter(|&zone| zone == "local" || zone == "UTC" || parse_zone(zone).ok() != local)
+        .map(Place::new)
+        .collect()
+}
 
-    SessionSeed {
-        base_zones,
-        extra_zones,
-        ordered_zones,
-        nhours,
-        anchor_time,
-        width: cli.width.or(file.general.width),
-        plain: cli.plain || file.general.plain,
-        save_path: source.save_path,
-        default_window: if file.overlap.default_window.is_empty() {
-            default_window()
-        } else {
-            file.overlap.default_window
-        },
-        work_hours: file.overlap.work_hours,
+/// Merge file-based config with CLI overrides to produce a [`SessionConfig`].
+///
+/// `--zones` replaces the saved places for this session and `--zone` adds to
+/// them; file values fill in whatever the CLI didn't specify.
+pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> SessionConfig {
+    let mut places = if !cli.zones.is_empty() {
+        cli.zones.iter().map(Place::new).collect()
+    } else if file.places.is_empty() {
+        default_places()
+    } else {
+        file.places.clone()
+    };
+    places.extend(cli.zone.iter().map(Place::new));
+
+    let general = &file.general;
+    SessionConfig {
+        places,
+        home: file.home.clone(),
+        nhours: cli.nhours.or(general.nhours),
+        anchor_time: cli.time.or_else(|| {
+            let time = general.anchor_time.as_deref()?;
+            NaiveTime::parse_from_str(time, "%H:%M").ok()
+        }),
+        width: cli.width.or(general.width),
+        plain: cli.plain || general.plain,
+        default_window: file.overlap.default_window,
+        default_days: file.overlap.default_days,
         shoulder_hours: cli.shoulder_hours.unwrap_or(file.overlap.shoulder_hours),
-        sort_mode: file.general.sort_mode.unwrap_or_default(),
+        step_minutes: general.step_minutes.unwrap_or(DEFAULT_STEP_MINUTES),
+        sort_mode: general.sort_mode.unwrap_or_default(),
         default_view: if cli.map {
             ViewMode::Map
         } else {
-            file.general.default_view.unwrap_or_default()
+            general.default_view.unwrap_or_default()
         },
     }
 }

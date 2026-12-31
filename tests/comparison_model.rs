@@ -1,8 +1,20 @@
 mod support;
 
-use chrono::{FixedOffset, NaiveTime, TimeZone, Utc};
-use zonetimeline_tui::core::model::{AnchorSpec, ComparisonModel, SortMode};
+use chrono::{DateTime, FixedOffset, NaiveTime, TimeZone, Utc};
+use zonetimeline_tui::core::model::{ComparisonModel, SessionConfig, SortMode};
+use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::core::timezones::{ZoneHandle, format_utc_offset, parse_zone};
+
+/// Build at the session's pinned time, or the fixture's fixed "now".
+fn build(session: SessionConfig) -> anyhow::Result<ComparisonModel> {
+    let now = support::fixed_now();
+    let instant = session.pinned_start(now).unwrap_or(now);
+    ComparisonModel::build(session, instant)
+}
+
+fn utc(text: &str) -> DateTime<Utc> {
+    text.parse().unwrap()
+}
 
 #[test]
 fn parse_zone_rejects_non_ascii_input_without_panicking() {
@@ -22,121 +34,8 @@ fn parse_zone_accepts_local_utc_offsets_and_iana_names() {
 }
 
 #[test]
-fn explicit_time_uses_the_current_utc_calendar_date() {
-    let anchor = AnchorSpec::Explicit(NaiveTime::from_hms_opt(8, 15, 0).unwrap())
-        .resolve(support::fixed_now());
-
-    assert_eq!(anchor.to_rfc3339(), "2026-04-01T08:15:00+00:00");
-}
-
-#[test]
-fn duplicate_resolved_zones_are_removed_by_identity() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["UTC".into(), "GMT".into(), "Europe/London".into()];
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-
-    assert_eq!(model.zones.len(), 2);
-    assert_eq!(model.zones[0].label, "UTC");
-    assert_eq!(
-        model.session().ordered_zones,
-        vec!["UTC".to_string(), "Europe/London".to_string()]
-    );
-}
-
-#[test]
-fn odd_nhours_produces_exact_slot_count() {
-    let mut seed = support::fixture_seed();
-    seed.nhours = 5;
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-
-    assert_eq!(model.timeline_slots.len(), 5);
-    assert_eq!(model.timeline_slots.first().unwrap().offset_hours, -2);
-    assert_eq!(model.timeline_slots.last().unwrap().offset_hours, 2);
-}
-
-#[test]
-fn overlap_segments_use_minute_precision_and_wraparound_windows() {
-    let mut seed = support::fixture_seed();
-    seed.nhours = 6;
-    seed.anchor_time = Some(NaiveTime::from_hms_opt(23, 30, 0).unwrap());
-    seed.work_hours.insert("UTC".into(), "22:00-06:00".into());
-    seed.work_hours
-        .insert("Europe/London".into(), "22:00-06:00".into());
-    seed.work_hours
-        .insert("America/New_York".into(), "17:00-01:00".into());
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-
-    assert!(!model.overlap_segments.is_empty());
-    assert!(
-        model
-            .overlap_segments
-            .iter()
-            .all(|segment| segment.duration_minutes > 0)
-    );
-}
-
-#[test]
-fn overlap_segments_and_ranked_windows_stay_within_displayed_range() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["UTC".into()];
-    seed.nhours = 2;
-    seed.work_hours.insert("UTC".into(), "22:00-23:00".into());
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-
-    assert!(model.overlap_segments.is_empty());
-    assert!(model.classified_windows().is_empty());
-}
-
-#[test]
-fn rebuilding_from_session_preserves_custom_window_for_canonical_zone_inputs() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["utc+2".into()];
-    seed.work_hours.insert("utc+2".into(), "14:00-14:15".into());
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let rebuilt =
-        ComparisonModel::from_session(model.session().clone(), support::fixed_now()).unwrap();
-
-    assert_eq!(model.session().ordered_zones, vec!["utc+2".to_string()]);
-    assert_eq!(rebuilt.session().ordered_zones, vec!["utc+2".to_string()]);
-    assert_eq!(rebuilt.zones[0].window, model.zones[0].window);
-}
-
-#[test]
-fn overlap_segments_respect_the_actual_anchor_instant_at_range_edges() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["UTC".into()];
-    seed.nhours = 2;
-    seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 30, 0).unwrap());
-    seed.work_hours.insert("UTC".into(), "13:00-13:30".into());
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let segments = model
-        .overlap_segments
-        .iter()
-        .map(|segment| {
-            (
-                segment.start_utc.to_rfc3339(),
-                segment.end_utc.to_rfc3339(),
-                segment.duration_minutes,
-            )
-        })
-        .collect::<Vec<_>>();
-
-    assert!(segments.contains(&(
-        "2026-04-01T13:00:00+00:00".to_string(),
-        "2026-04-01T13:30:00+00:00".to_string(),
-        30,
-    )));
-}
-
-#[test]
 fn classified_windows_sort_ideal_first_then_feasible() {
-    let model = ComparisonModel::build(support::fixture_seed(), support::fixed_now()).unwrap();
+    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
     let windows = model.classified_windows();
 
     // Verify Ideal windows come before Feasible windows
@@ -259,14 +158,13 @@ fn window_tier_variants_are_distinct() {
 
 #[test]
 fn bitmap_all_ideal_when_zones_share_same_window() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["Europe/London".to_string()];
-    seed.nhours = 2;
+    let mut seed = support::fixture_session();
+    seed.places = support::places(&["Europe/London"]);
+    seed.nhours = Some(2);
     seed.anchor_time = Some(NaiveTime::from_hms_opt(14, 0, 0).unwrap());
-    seed.work_hours
-        .insert("Europe/London".to_string(), "14:00-16:00".to_string());
+    support::set_hours(&mut seed, "Europe/London", "14:00-16:00");
 
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
+    let model = build(seed).unwrap();
     let windows = model.classified_windows();
 
     assert!(windows.iter().any(|w| w.tier == WindowTier::Ideal));
@@ -275,15 +173,14 @@ fn bitmap_all_ideal_when_zones_share_same_window() {
 
 #[test]
 fn bitmap_single_zone_has_ideal_and_feasible() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["Europe/London".to_string()];
-    seed.nhours = 6;
+    let mut seed = support::fixture_session();
+    seed.places = support::places(&["Europe/London"]);
+    seed.nhours = Some(6);
     seed.anchor_time = Some(NaiveTime::from_hms_opt(14, 0, 0).unwrap());
-    seed.work_hours
-        .insert("Europe/London".to_string(), "14:00-16:00".to_string());
+    support::set_hours(&mut seed, "Europe/London", "14:00-16:00");
     seed.shoulder_hours = 1;
 
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
+    let model = build(seed).unwrap();
     let windows = model.classified_windows();
 
     let has_ideal = windows.iter().any(|w| w.tier == WindowTier::Ideal);
@@ -298,9 +195,9 @@ fn bitmap_single_zone_has_ideal_and_feasible() {
 
 #[test]
 fn bitmap_no_overlap_produces_least_bad() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["Europe/London".to_string(), "America/New_York".to_string()];
-    seed.nhours = 6;
+    let mut seed = support::fixture_session();
+    seed.places = support::places(&["Europe/London", "America/New_York"]);
+    seed.nhours = Some(6);
     seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
     // At 12:00 UTC: London is BST (UTC+1) = 13:00 local, NY is EDT (UTC-4) = 08:00 local
     // Timeline spans 09:00-15:00 UTC
@@ -310,13 +207,11 @@ fn bitmap_no_overlap_produces_least_bad() {
     // London 15:00-16:00 local = 14:00-15:00 UTC (in range)
     // NY 05:00-06:00 local = 09:00-10:00 UTC (in range)
     // These don't overlap at all in UTC, so we get Partial (1 zone each) but never 2 zones
-    seed.work_hours
-        .insert("Europe/London".to_string(), "15:00-16:00".to_string());
-    seed.work_hours
-        .insert("America/New_York".to_string(), "05:00-06:00".to_string());
+    support::set_hours(&mut seed, "Europe/London", "15:00-16:00");
+    support::set_hours(&mut seed, "America/New_York", "05:00-06:00");
     seed.shoulder_hours = 0;
 
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
+    let model = build(seed).unwrap();
     let windows = model.classified_windows();
 
     assert!(!windows.iter().any(|w| w.tier == WindowTier::Ideal));
@@ -326,14 +221,14 @@ fn bitmap_no_overlap_produces_least_bad() {
 
 #[test]
 fn bitmap_shoulder_creates_feasible_between_zones() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["Europe/London".to_string(), "America/New_York".to_string()];
-    seed.nhours = 24;
+    let mut seed = support::fixture_session();
+    seed.places = support::places(&["Europe/London", "America/New_York"]);
+    seed.nhours = Some(24);
     seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
     // Default 09:00-17:00 windows with 1hr shoulder
     seed.shoulder_hours = 1;
 
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
+    let model = build(seed).unwrap();
     let windows = model.classified_windows();
 
     let has_ideal = windows.iter().any(|w| w.tier == WindowTier::Ideal);
@@ -344,13 +239,13 @@ fn bitmap_shoulder_creates_feasible_between_zones() {
 
 #[test]
 fn bitmap_feasible_segments_exclude_ideal_minutes() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["Europe/London".to_string(), "America/New_York".to_string()];
-    seed.nhours = 24;
+    let mut seed = support::fixture_session();
+    seed.places = support::places(&["Europe/London", "America/New_York"]);
+    seed.nhours = Some(24);
     seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
     seed.shoulder_hours = 1;
 
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
+    let model = build(seed).unwrap();
     let windows = model.classified_windows();
 
     // Check that no Feasible window overlaps any Ideal window
@@ -377,13 +272,12 @@ fn bitmap_feasible_segments_exclude_ideal_minutes() {
 
 #[test]
 fn bitmap_empty_zones_produces_no_windows() {
-    let mut seed = support::fixture_seed();
-    seed.ordered_zones = vec!["UTC".into()];
-    seed.nhours = 2;
-    seed.work_hours
-        .insert("UTC".to_string(), "22:00-23:00".to_string());
+    let mut seed = support::fixture_session();
+    seed.places = support::places(&["UTC"]);
+    seed.nhours = Some(2);
+    support::set_hours(&mut seed, "UTC", "22:00-23:00");
 
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
+    let model = build(seed).unwrap();
     let windows = model.classified_windows();
 
     assert!(
@@ -393,30 +287,118 @@ fn bitmap_empty_zones_produces_no_windows() {
 }
 
 #[test]
-fn derive_overlap_segments_matches_ideal_windows() {
-    let model = ComparisonModel::build(support::fixture_seed(), support::fixed_now()).unwrap();
+fn places_may_share_a_zone_but_exact_duplicates_are_dropped() {
+    let mut session = support::session_with(&[
+        "America/Los_Angeles",
+        "America/Los_Angeles",
+        "America/Los_Angeles",
+    ]);
+    session.places[1].name = Some("San Francisco".to_string());
 
-    let mut ideal_windows: Vec<_> = model
-        .classified_windows()
-        .iter()
-        .filter(|w| w.tier == WindowTier::Ideal)
-        .cloned()
-        .collect();
+    let model = build(session).unwrap();
 
-    // Sort ideal windows chronologically to match overlap_segments order
-    // (classified_windows() sorts by duration-first, overlap_segments are chronological)
-    ideal_windows.sort_by_key(|w| w.start_utc);
+    let labels: Vec<_> = model.zones.iter().map(|z| z.label.as_str()).collect();
+    assert_eq!(labels, ["Los Angeles", "San Francisco"]);
+    assert_eq!(model.session().places.len(), 2);
+}
 
-    // Each overlap segment should correspond to an Ideal window
-    assert_eq!(
-        model.overlap_segments.len(),
-        ideal_windows.len(),
-        "overlap_segments count should match Ideal windows count"
-    );
+#[test]
+fn default_range_is_the_home_day() {
+    let mut session = support::fixture_session();
+    session.home = Some(Place::new("Asia/Kolkata"));
+    let model = build(session).unwrap();
+    // 1 April in India starts at 18:30 UTC on 31 March.
+    assert_eq!(model.start_utc, utc("2026-03-31T18:30:00Z"));
+    assert_eq!(model.total_minutes, 24 * 60);
+}
 
-    for (seg, ideal) in model.overlap_segments.iter().zip(ideal_windows.iter()) {
-        assert_eq!(seg.start_utc, ideal.start_utc);
-        assert_eq!(seg.end_utc, ideal.end_utc);
-        assert_eq!(seg.duration_minutes, ideal.duration_minutes);
+#[test]
+fn home_day_is_shorter_or_longer_when_the_clocks_change() {
+    for (home, instant, start, hours) in [
+        // Northern hemisphere: spring forward, fall back.
+        (
+            "Europe/London",
+            "2027-03-28T12:00:00Z",
+            "2027-03-28T00:00:00Z",
+            23,
+        ),
+        (
+            "Europe/London",
+            "2027-10-31T12:00:00Z",
+            "2027-10-30T23:00:00Z",
+            25,
+        ),
+        // Southern hemisphere, the other way round.
+        (
+            "Australia/Sydney",
+            "2027-04-04T02:00:00Z",
+            "2027-04-03T13:00:00Z",
+            25,
+        ),
+        (
+            "Australia/Sydney",
+            "2027-10-03T02:00:00Z",
+            "2027-10-02T14:00:00Z",
+            23,
+        ),
+        // Midnight itself is skipped in Chile, so the day starts at 01:00.
+        (
+            "America/Santiago",
+            "2026-09-06T12:00:00Z",
+            "2026-09-06T04:00:00Z",
+            23,
+        ),
+    ] {
+        let mut session = support::fixture_session();
+        session.home = Some(Place::new(home));
+        let model = ComparisonModel::build(session, utc(instant)).unwrap();
+        assert_eq!(model.start_utc, utc(start), "{home} {instant}");
+        assert_eq!(model.total_minutes, hours * 60, "{home} {instant}");
     }
+}
+
+#[test]
+fn an_explicit_span_is_centred_on_the_hour() {
+    let mut session = support::fixture_session();
+    session.nhours = Some(5);
+    let model = build(session).unwrap(); // 12:30
+    assert_eq!(model.start_utc, utc("2026-04-01T10:00:00Z"));
+    assert_eq!(model.total_minutes, 5 * 60);
+}
+
+#[test]
+fn windows_are_minute_precise_and_clipped_to_the_visible_range() {
+    let mut session = support::session_with(&["UTC"]);
+    session.nhours = Some(2); // 11:00-13:00
+    session.shoulder_hours = 0;
+    support::set_hours(&mut session, "UTC", "12:10-15:00");
+    let model = build(session.clone()).unwrap();
+    let window = &model.classified_windows()[0];
+    assert_eq!(window.start_utc, utc("2026-04-01T12:10:00Z"));
+    assert_eq!(window.end_utc, utc("2026-04-01T13:00:00Z"));
+
+    support::set_hours(&mut session, "UTC", "22:00-23:00");
+    assert!(build(session).unwrap().classified_windows().is_empty());
+}
+
+#[test]
+fn nobody_is_available_at_the_weekend_unless_they_work_it() {
+    let saturday = utc("2026-04-04T12:00:00Z");
+    let mut session = support::fixture_session();
+    let model = ComparisonModel::build(session.clone(), saturday).unwrap();
+    assert!(model.classified_windows().is_empty());
+
+    session.default_days = "daily".parse().unwrap();
+    let model = ComparisonModel::build(session, saturday).unwrap();
+    assert_eq!(model.classified_windows()[0].tier, WindowTier::Ideal);
+}
+
+#[test]
+fn pinned_start_uses_todays_utc_date() {
+    let mut session = support::fixture_session();
+    session.anchor_time = NaiveTime::from_hms_opt(8, 15, 0);
+    assert_eq!(
+        session.pinned_start(support::fixed_now()),
+        Some(utc("2026-04-01T08:15:00Z"))
+    );
 }

@@ -3,7 +3,9 @@
 //! Accepts IANA names (`America/New_York`), the special token `local`,
 //! bare `UTC`/`GMT`, and UTC-offset strings like `UTC+5:30` or `GMT-4`.
 
-use chrono::{DateTime, FixedOffset, Local, Offset, Timelike, Utc};
+use chrono::{
+    DateTime, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc,
+};
 use chrono_tz::Tz;
 use thiserror::Error;
 
@@ -24,6 +26,9 @@ pub enum TimezoneError {
 }
 
 impl ZoneHandle {
+    /// Coordinated Universal Time.
+    pub const UTC: Self = Self::Fixed(FixedOffset::east_opt(0).unwrap());
+
     /// Return a deduplication key that is stable across input aliases.
     ///
     /// Named zones key on the IANA identifier; fixed offsets key on their
@@ -66,10 +71,37 @@ impl ZoneHandle {
         }
     }
 
-    /// Return the local minute-of-day (0-1439) for a given UTC instant.
-    pub fn minute_of_day(&self, instant: DateTime<Utc>) -> u16 {
-        let local = self.local_time(instant);
-        local.hour() as u16 * 60 + local.minute() as u16
+    /// The instant at which clocks here read `local`: the first of the two when
+    /// clocks go back, `None` when they skip it.
+    pub fn instant_at(&self, local: NaiveDateTime) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Named(tz) => tz
+                .from_local_datetime(&local)
+                .earliest()
+                .map(|t| t.to_utc()),
+            Self::Fixed(offset) => offset
+                .from_local_datetime(&local)
+                .earliest()
+                .map(|t| t.to_utc()),
+        }
+    }
+
+    /// The calendar day containing `instant` here, as `[start, end)`. Lasts 23 or
+    /// 25 hours when the clocks change.
+    pub fn day_containing(&self, instant: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+        let date = self.local_time(instant).date_naive();
+        let start = self.day_start(date).unwrap_or(instant);
+        let end = date
+            .succ_opt()
+            .and_then(|next| self.day_start(next))
+            .unwrap_or(start + Duration::days(1));
+        (start, end)
+    }
+
+    /// First instant of `date`. Some zones skip midnight itself.
+    fn day_start(&self, date: NaiveDate) -> Option<DateTime<Utc>> {
+        let midnight = date.and_hms_opt(0, 0, 0)?;
+        (0..=12).find_map(|quarter| self.instant_at(midnight + Duration::minutes(quarter * 15)))
     }
 
     /// Current UTC offset in seconds (positive = east of UTC).

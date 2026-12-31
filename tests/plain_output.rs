@@ -3,7 +3,7 @@ mod support;
 use assert_cmd::Command;
 use insta::assert_snapshot;
 use predicates::prelude::*;
-use zonetimeline_tui::core::model::ComparisonModel;
+use zonetimeline_tui::core::model::{ComparisonModel, SessionConfig};
 use zonetimeline_tui::render::plain::render_plain;
 
 fn temp_config_path() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -12,9 +12,16 @@ fn temp_config_path() -> (tempfile::TempDir, std::path::PathBuf) {
     (temp_dir, config_path)
 }
 
+fn twelve_hours() -> SessionConfig {
+    SessionConfig {
+        nhours: Some(12),
+        ..support::fixture_session()
+    }
+}
+
 #[test]
 fn plain_output_matches_the_original_shape() {
-    let model = ComparisonModel::build(support::fixture_seed(), support::fixed_now()).unwrap();
+    let model = ComparisonModel::build(twelve_hours(), support::fixed_now()).unwrap();
     let display_order: Vec<usize> = {
         let mut indices: Vec<usize> = (0..model.zones.len()).collect();
         indices.sort_by(|&a, &b| {
@@ -45,7 +52,7 @@ fn plain_output_matches_the_original_shape() {
 
 #[test]
 fn plain_output_respects_requested_width() {
-    let model = ComparisonModel::build(support::fixture_seed(), support::fixed_now()).unwrap();
+    let model = ComparisonModel::build(twelve_hours(), support::fixed_now()).unwrap();
     let display_order: Vec<usize> = (0..model.zones.len()).collect();
     let wide = render_plain(&model, 96, &display_order);
     let narrow = render_plain(&model, 72, &display_order);
@@ -101,4 +108,14 @@ fn config_driven_plain_mode_and_width_affect_runtime_when_cli_omits_them() {
         .stdout(predicate::str::contains("America/New_York:"))
         .stdout(predicate::str::contains("↓↓"))
         .stdout(predicate::str::contains("07 08 09"));
+}
+
+#[test]
+fn plain_output_lists_utc_once_and_uses_given_names() {
+    let mut session = support::session_with(&["UTC", "Europe/London"]);
+    session.places[1].name = Some("Head office".to_string());
+    let model = ComparisonModel::build(session, support::fixed_now()).unwrap();
+    let output = render_plain(&model, 96, &[0, 1]);
+    assert_eq!(output.matches("UTC:").count(), 2, "summary and timeline");
+    assert_eq!(output.matches("Head office:").count(), 2);
 }

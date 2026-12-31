@@ -70,7 +70,10 @@ cargo build --release
 ztl
 
 # Plain text output
-ztl --plain --zones UTC,Europe/London,America/New_York --time 07:30 --nhours 12
+ztl --plain --zones Europe/London,America/New_York --time 07:30 --nhours 12
+
+# Look at a few zones without touching your saved list
+ztl --zones Asia/Tokyo,Europe/Paris
 
 # List supported timezone names
 ztl list
@@ -83,10 +86,12 @@ ztl list
 | *(none)*          | Launch the interactive TUI              |
 | `--map`           | Launch the TUI on the world map view    |
 | `--plain`         | Render a text timeline and exit         |
+| `--reset`         | Restore the default places and settings |
 | `list`            | Print supported timezone names and exit |
 
 - `--time` is interpreted in UTC and accepts both `HH` and `HH:MM`.
-- An explicit time is applied to the current UTC date.
+- An explicit time is applied to the current UTC date. The TUI opens there, and <kbd>n</kbd> returns to now.
+- `--nhours` shows that many hours centred on the time you are looking at. Without it, the TUI shows the whole day at home and `--plain` shows 24 hours.
 - `--width` sets the plain-text output width in columns.
 - `--shoulder-hours` controls how many hours outside the work window are marked as shoulder time (default: 1).
 
@@ -99,8 +104,10 @@ ztl list
 Each zone is shown as a continuous **availability ribbon** rather than a grid of numbers:
 
 - Every minute is one of three states: **Core** work hours, **shoulder** time (±`--shoulder-hours`), or **Off**-hours, each with its own colour (and a distinct shade character in monochrome). A one-line **legend** in the header spells out the colours and markers, so nothing needs memorising.
-- An **Overlap** strip beneath the ribbons shows when people are mutually available, drawn as a braille histogram whose dot height reflects how many zones are reachable. A summary line names the best meeting window inline, including its UTC time, length, reach (e.g. `4/6`), and tier (*ideal* / *feasible* / *fallback*).
-- A movable **cursor** (`◆`, 30-minute steps) drives the **At cursor** inspector, which lists the exact local time and status for every zone at that instant. It opens on the current time and follows it until you move it; a separate `▼` marker then tracks **now**.
+- An **Overlap** strip beneath the ribbons shows when people are mutually available, drawn as a braille histogram whose dot height reflects how many zones are reachable. A summary line names the best meeting window inline, including its time at home, length, reach (e.g. `4/6`), and tier (*ideal* / *feasible* / *fallback*).
+- The hour axis is in **home** time and covers the whole day there. Home is this computer's time zone until you press <kbd>*</kbd> on a place to choose another.
+- A movable **cursor** (`◆`) drives the **At cursor** inspector, which lists the exact local day, time and status for every place at that instant. It follows the live clock until you move it; a `▼` marker then tracks **now**, and the title shows how far away you are.
+- Move by 15 minutes, an hour or a day, or press <kbd>g</kbd> and type a time (`15:30`, `3pm`, `15:30z`), an offset (`+2h`, `-1d`) or a date (`2027-03-28 09:00`).
 
 Rendering adapts to your terminal's colour support: 24-bit truecolour, falling back to 16-colour, then to monochrome block shading.
 
@@ -134,19 +141,24 @@ Press <kbd>m</kbd> to swap the timeline for a **world map** — every configured
 
 | Key                                                             | Action                      |
 |-----------------------------------------------------------------|-----------------------------|
-| <kbd>Left</kbd> / <kbd>Right</kbd>, <kbd>h</kbd> / <kbd>l</kbd> | Move cursor (30-min steps)  |
-| <kbd>Up</kbd> / <kbd>Down</kbd>, <kbd>j</kbd> / <kbd>k</kbd>    | Move zone focus             |
-| <kbd>n</kbd>                                                    | Jump cursor to now          |
+| <kbd>Left</kbd> / <kbd>Right</kbd>, <kbd>h</kbd> / <kbd>l</kbd> | Move by 15 minutes          |
+| <kbd>Shift</kbd> + <kbd>Left</kbd> / <kbd>Right</kbd>           | Move by one hour            |
+| <kbd>PgUp</kbd> / <kbd>PgDn</kbd>                               | Move by one day             |
+| <kbd>g</kbd>                                                    | Go to a time or date        |
+| <kbd>n</kbd>                                                    | Back to now                 |
+| <kbd>Up</kbd> / <kbd>Down</kbd>, <kbd>j</kbd> / <kbd>k</kbd>    | Select a place              |
+| <kbd>*</kbd>                                                    | Set or clear home           |
 | <kbd>m</kbd>                                                    | Toggle world map view       |
 | <kbd>a</kbd>                                                    | Add zone                    |
 | <kbd>x</kbd>                                                    | Remove zone                 |
-| <kbd>J</kbd> / <kbd>K</kbd>                                     | Reorder zone                |
-| <kbd>e</kbd>                                                    | Edit work window            |
+| <kbd>J</kbd> / <kbd>K</kbd>                                     | Reorder (Manual sort)       |
+| <kbd>e</kbd>                                                    | Edit working hours and days |
 | <kbd>o</kbd>                                                    | Cycle sort mode             |
 | <kbd>Enter</kbd>                                                | Submit modal input          |
 | <kbd>Esc</kbd>                                                  | Cancel modal input          |
 | <kbd>Tab</kbd>                                                  | Switch pane (in edit modal) |
-| <kbd>s</kbd>                                                    | Save config                 |
+| <kbd>1</kbd> to <kbd>7</kbd>                                    | Toggle a day (edit modal)   |
+| <kbd>s</kbd>                                                    | Keep this list and view     |
 | <kbd>?</kbd>                                                    | Help                        |
 | <kbd>q</kbd>                                                    | Quit                        |
 
@@ -159,38 +171,54 @@ Config discovery is asymmetric by design:
 - Reads check the new config first, then fall back to the legacy path.
 - Writes always target the new config unless `--config PATH` is specified.
 - `--config PATH` acts as both the load override and the save target.
-- TUI edits persist only on explicit save (`s`).
+- Changes to your places, home and sort order are saved as you make them. The file is rewritten, so comments in it are not kept.
+- Places given with `--zones` or `--zone` are for that session. Press <kbd>s</kbd> to keep them.
+- If the file has an error, the TUI opens with the defaults and never overwrites it.
+- `--reset` restores the defaults and keeps the old file as `config.toml.bak`.
 
-If no zones are provided via CLI or config, a default set is used: `local`, `America/New_York`, `Europe/London`. The UTC row is always shown.
+If no places are provided via CLI or config, a default set is used: `UTC`, `local`, `America/New_York`, `Europe/London`.
 
-Zone merging follows per-field precedence:
+- `--zones` shows only the zones you list.
+- `--zone` adds to your saved places, or to `--zones` if you give both.
 
-- `--zones` overrides config `zones` only.
-- `--zone` overrides config `zone` only.
-- The two zone lists are concatenated in that order.
-
-The TUI opens on the timeline by default. Set `default_view = "map"` in the `[general]` section — or pass `--map` — to open on the world map instead; saving in the TUI (`s`) persists whichever view you are in.
+The TUI opens on the timeline by default. Set `default_view = "map"` in the `[general]` section — or pass `--map` — to open on the world map instead. Pressing <kbd>s</kbd> saves whichever view you are in as the default.
 
 ### Example configuration
 
-A config may contain:
-
 ```toml
+version = 2
+
 [general]
-zones = ["America/New_York", "Europe/London"]
-zone = ["Asia/Tokyo"]
-nhours = 24
+step_minutes = 15
+sort_mode = "utc_offset_asc"
 default_view = "timeline"
 
 [overlap]
 default_window = "09:00-17:00"
+default_days = "Mon-Fri"
 shoulder_hours = 1
 
-[overlap.work_hours]
-"Europe/London" = "08:00-16:00"
+[home]
+zone = "Europe/London"
+
+[[places]]
+name = "San Francisco"
+zone = "America/Los_Angeles"
+
+[[places]]
+zone = "Asia/Dubai"
+hours = "08:00-16:00"
+days = "Sun-Thu"
 ```
 
-Work-window values use `HH:MM-HH:MM` in each zone's local time and may cross midnight. Optional `[general]` fields are `anchor_time` (`HH:MM` in UTC), `width` (plain-text output only), `plain`, `sort_mode` (`utc_offset_asc`, `utc_offset_desc`, `label_asc`, `label_desc`, or `manual`), and `ordered_zones` (the manual order persisted by the TUI).
+- **Places** need a `zone`: an IANA name, `local`, `UTC`, or an offset such as `UTC+5:30`. `name` is optional, and lets two places share a zone. Unset `hours` and `days` follow the `[overlap]` defaults.
+- **Hours** are `HH:MM-HH:MM` in local time and may cross midnight. An overnight shift belongs to the day it starts, so `22:00-06:00` on `Mon-Fri` runs into Saturday morning.
+- **Days** are a range (`Mon-Fri`, `Sun-Thu`), a list (`Mon,Wed`), `daily` or `none`.
+- Other `[general]` fields are `nhours`, `anchor_time` (`HH:MM` in UTC), `width` (plain-text output only) and `plain`. `sort_mode` is one of `utc_offset_asc`, `utc_offset_desc`, `label_asc`, `label_desc` or `manual`.
+
+### Upgrading from 0.4
+
+Configs from 0.4 and earlier are converted when read. The first change you make saves the new format and keeps the original as `config.toml.bak`. Earlier versions of `ztl` can't read the new format and will show their default zones; to go back, restore the backup.
 
 ## Development
 

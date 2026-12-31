@@ -11,19 +11,19 @@ use clap::{Parser, Subcommand};
 #[derive(Debug, Parser)]
 #[command(name = "ztl", about = "zone time line", version)]
 pub struct Cli {
-    /// Anchor time in `HH` or `HH:MM` format (defaults to now).
+    /// Start at this UTC time today, as `HH` or `HH:MM` (defaults to now).
     #[arg(short = 't', long, value_parser = parse_hhmm)]
     pub time: Option<NaiveTime>,
 
-    /// Number of hours to display in the timeline.
+    /// Number of hours to display, centred on the current time (defaults to the whole day at home).
     #[arg(short = 'n', long)]
     pub nhours: Option<u16>,
 
-    /// Add a single timezone (repeatable, e.g. `-z US/Eastern -z Europe/London`).
+    /// Add a timezone to your list for this session (repeatable, e.g. `-z US/Eastern -z Europe/London`).
     #[arg(short = 'z', long)]
     pub zone: Vec<String>,
 
-    /// Add multiple timezones at once, comma-separated (e.g. `-Z US/Eastern,Europe/London`).
+    /// Show only these timezones for this session, comma-separated (e.g. `-Z US/Eastern,Europe/London`).
     #[arg(short = 'Z', long, value_delimiter = ',')]
     pub zones: Vec<String>,
 
@@ -49,6 +49,10 @@ pub struct Cli {
     )]
     /// Hours outside the work window to mark as shoulder time.
     pub shoulder_hours: Option<u16>,
+
+    /// Reset saved places and settings to the defaults, keeping a backup.
+    #[arg(long, conflicts_with_all = ["time", "nhours", "zone", "zones", "width", "plain", "map", "shoulder_hours"])]
+    pub reset: bool,
 
     /// Optional subcommand (e.g. `list`).
     #[command(subcommand)]

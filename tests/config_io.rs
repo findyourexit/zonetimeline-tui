@@ -1,15 +1,62 @@
-use std::collections::BTreeMap;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveTime;
 use clap::Parser;
 use tempfile::tempdir;
 use zonetimeline_tui::cli::Cli;
 use zonetimeline_tui::config::{
-    ConfigRoots, ConfigSource, FileConfig, load_file_config, locate_config, merge_with_cli,
-    save_session,
+    CONFIG_VERSION, ConfigRoots, ConfigSource, FileConfig, Store, load_file_config, locate_config,
+    merge_with_cli, reset_config,
 };
-use zonetimeline_tui::core::model::{AnchorSpec, SessionConfig, SortMode};
+use zonetimeline_tui::core::model::{SessionConfig, SortMode, ViewMode};
+use zonetimeline_tui::core::place::Place;
+
+/// A config a 0.4 user would have: every old key, a custom order, and UTC.
+const VERSION_1: &str = r#"
+[general]
+zones = ["UTC", "Europe/London", "America/New_York"]
+zone = ["Asia/Tokyo"]
+ordered_zones = ["Asia/Tokyo", "Europe/London", "America/New_York"]
+nhours = 24
+anchor_time = "07:30"
+width = 120
+plain = false
+sort_mode = "manual"
+default_view = "map"
+
+[overlap]
+default_window = "08:00-16:00"
+shoulder_hours = 2
+
+[overlap.work_hours]
+"Asia/Tokyo" = "22:00-06:00"
+"Mars/Olympus" = "never"
+"#;
+
+fn write(dir: &Path, text: &str) -> PathBuf {
+    let path = dir.join("config.toml");
+    fs::write(&path, text).unwrap();
+    path
+}
+
+fn source(path: &Path) -> ConfigSource {
+    ConfigSource::new(Some(path.to_path_buf()), path.to_path_buf())
+}
+
+fn load(text: &str) -> anyhow::Result<FileConfig> {
+    let dir = tempdir().unwrap();
+    load_file_config(&source(&write(dir.path(), text)))
+}
+
+fn merge(args: &[&str], file: &FileConfig) -> SessionConfig {
+    let args = std::iter::once("ztl").chain(args.iter().copied());
+    merge_with_cli(&Cli::parse_from(args), file)
+}
+
+fn zones(session: &SessionConfig) -> Vec<&str> {
+    session.places.iter().map(|p| p.zone.as_str()).collect()
+}
 
 #[test]
 fn explicit_config_path_controls_load_and_save_target() {
@@ -76,583 +123,245 @@ fn load_file_config_returns_default_when_file_is_missing() {
 }
 
 #[test]
-fn load_file_config_parses_existing_config_and_work_hours() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    fs::write(
-        &path,
-        "[general]\nzones = [\"UTC\"]\nzone = [\"Europe/London\"]\nnhours = 10\n\n[overlap]\ndefault_window = \"08:00-16:00\"\n\n[overlap.work_hours]\nweekday = \"09:00-17:00\"\n",
-    )
-    .unwrap();
+fn version_1_converts_without_losing_places_order_or_hours() {
+    let file = load(VERSION_1).unwrap();
+    assert_eq!(file.version, CONFIG_VERSION);
 
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path),
-        std::env::temp_dir().join("save.toml"),
-    ))
-    .unwrap();
-
-    let mut work_hours = BTreeMap::new();
-    work_hours.insert("weekday".to_string(), "09:00-17:00".to_string());
+    let session = merge(&[], &file);
     assert_eq!(
-        loaded,
-        FileConfig::from_parts(
-            vec!["UTC".into()],
-            vec!["Europe/London".into()],
-            Some(10),
-            "08:00-16:00".into(),
-            work_hours,
-        )
+        zones(&session),
+        ["UTC", "Asia/Tokyo", "Europe/London", "America/New_York"]
     );
+    assert_eq!(session.places[1].hours.unwrap().to_string(), "22:00-06:00");
+    assert_eq!(session.places[2].hours, None);
+    assert_eq!(session.default_window.to_string(), "08:00-16:00");
+    assert_eq!(session.default_days.to_string(), "Mon-Fri");
+    assert_eq!(session.shoulder_hours, 2);
+    assert_eq!(session.nhours, None, "the old default becomes the new one");
+    assert_eq!(session.anchor_time, NaiveTime::from_hms_opt(7, 30, 0));
+    assert_eq!(session.width, Some(120));
+    assert_eq!(session.sort_mode, SortMode::Manual);
+    assert_eq!(session.default_view, ViewMode::Map);
 }
 
 #[test]
-fn load_file_config_rejects_invalid_anchor_time() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    fs::write(&path, "[general]\nanchor_time = \"25:99\"\n").unwrap();
-
-    let error = load_file_config(&ConfigSource::new(
-        Some(path.clone()),
-        root.path().join("save.toml"),
-    ))
-    .unwrap_err();
-
-    assert!(
-        error
-            .to_string()
-            .contains(&format!("failed to parse config file {}", path.display()))
-    );
+fn version_1_without_a_saved_order_lists_zones_then_zone() {
+    let file =
+        load("[general]\nzones = [\"Europe/London\"]\nzone = [\"Asia/Tokyo\"]\nnhours = 36\n")
+            .unwrap();
+    let session = merge(&[], &file);
+    assert_eq!(zones(&session), ["UTC", "Europe/London", "Asia/Tokyo"]);
+    assert_eq!(session.nhours, Some(36));
 }
 
 #[test]
-fn config_value_wins_when_nhours_flag_is_omitted() {
-    let cli = Cli::parse_from(["ztl"]);
-    let file = FileConfig::from_parts(
-        vec!["UTC".into()],
-        vec![],
-        Some(36),
-        "09:00-17:00".into(),
-        BTreeMap::new(),
-    );
-
-    let merged = merge_with_cli(
-        &cli,
-        file,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(merged.nhours, 36);
-}
-
-#[test]
-fn cli_nhours_overrides_config_when_provided() {
-    let cli = Cli::parse_from(["ztl", "--nhours", "48"]);
-    let file = FileConfig::from_parts(
-        vec!["UTC".into()],
-        vec![],
-        Some(36),
-        "09:00-17:00".into(),
-        BTreeMap::new(),
-    );
-
-    let merged = merge_with_cli(
-        &cli,
-        file,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(merged.nhours, 48);
-}
-
-#[test]
-fn missing_nhours_in_cli_and_config_uses_default_24() {
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        FileConfig::default(),
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(merged.nhours, 24);
-}
-
-#[test]
-fn cli_zone_lists_override_per_field_and_seed_defaults_when_missing() {
-    let cli = Cli::parse_from([
-        "ztl",
-        "--zones",
-        "UTC,Europe/London",
-        "--zone",
-        "America/New_York",
-    ]);
-    let merged = merge_with_cli(
-        &cli,
-        FileConfig::default(),
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
+fn settings_only_version_1_config_gets_the_default_places() {
+    let file = load("[general]\nnhours = 8\n").unwrap();
     assert_eq!(
-        merged.ordered_zones,
-        vec!["Europe/London".to_string(), "America/New_York".to_string(),]
-    );
-    assert_eq!(merged.base_zones, vec!["Europe/London".to_string()]);
-    assert_eq!(merged.extra_zones, vec!["America/New_York".to_string()]);
-
-    let defaults = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        FileConfig::default(),
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(
-        defaults.ordered_zones,
-        vec![
-            "local".to_string(),
-            "America/New_York".to_string(),
-            "Europe/London".to_string(),
-        ]
+        merge(&[], &file).places,
+        merge(&[], &FileConfig::default()).places
     );
 }
 
 #[test]
-fn cli_zones_override_config_zones_but_keep_config_zone_entries() {
-    let file = FileConfig::from_parts(
-        vec!["Asia/Tokyo".into()],
-        vec!["Europe/London".into()],
-        None,
-        "09:00-17:00".into(),
-        BTreeMap::new(),
-    );
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl", "--zones", "UTC,America/New_York"]),
-        file,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
+fn first_save_backs_up_a_version_1_file() {
+    let dir = tempdir().unwrap();
+    let path = write(dir.path(), VERSION_1);
+    let file = load_file_config(&source(&path)).unwrap();
+    let mut store = Store::new(source(&path), file.clone(), false);
+    let backup = dir.path().join("config.toml.bak");
 
-    assert_eq!(
-        merged.ordered_zones,
-        vec!["America/New_York".to_string(), "Europe/London".to_string(),]
-    );
-    assert_eq!(merged.base_zones, vec!["America/New_York".to_string()]);
-    assert_eq!(merged.extra_zones, vec!["Europe/London".to_string()]);
+    store.update(|_| {}).unwrap();
+    assert!(!backup.exists(), "nothing changed, nothing written");
+
+    store
+        .update(|file| file.places.push(Place::new("Asia/Dubai")))
+        .unwrap();
+    assert_eq!(fs::read_to_string(&backup).unwrap(), VERSION_1);
+    let mut expected = file;
+    expected.places.push(Place::new("Asia/Dubai"));
+    assert_eq!(load_file_config(&source(&path)).unwrap(), expected);
+
+    // Later saves leave the backup alone.
+    store.update(|file| file.places.clear()).unwrap();
+    assert_eq!(fs::read_to_string(&backup).unwrap(), VERSION_1);
+    let names: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 2, "no temporary files left: {names:?}");
 }
 
 #[test]
-fn cli_zone_overrides_config_zone_but_keeps_config_zones_entries() {
-    let file = FileConfig::from_parts(
-        vec!["UTC".into(), "Europe/London".into()],
-        vec!["Asia/Tokyo".into()],
-        None,
-        "09:00-17:00".into(),
-        BTreeMap::new(),
-    );
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl", "--zone", "America/New_York"]),
-        file,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
+fn version_2_round_trips_names_hours_days_and_home() {
+    let text = r#"
+version = 2
 
-    assert_eq!(
-        merged.ordered_zones,
-        vec!["Europe/London".to_string(), "America/New_York".to_string(),]
-    );
-    assert_eq!(merged.base_zones, vec!["Europe/London".to_string()]);
-    assert_eq!(merged.extra_zones, vec!["America/New_York".to_string()]);
+[general]
+step_minutes = 30
+sort_mode = "label_desc"
+
+[overlap]
+default_window = "09:00-17:00"
+default_days = "Sun-Thu"
+shoulder_hours = 0
+
+[home]
+name = "Base"
+zone = "Asia/Dubai"
+
+[[places]]
+name = "San Francisco"
+zone = "America/Los_Angeles"
+
+[[places]]
+zone = "America/Los_Angeles"
+hours = "22:00-06:00"
+days = "Mon,Wed"
+"#;
+    let dir = tempdir().unwrap();
+    let path = write(dir.path(), text);
+    let file = load_file_config(&source(&path)).unwrap();
+    let session = merge(&[], &file);
+    assert_eq!(session.places[0].label(), "San Francisco");
+    assert_eq!(session.places[1].days.unwrap().to_string(), "Mon,Wed");
+    assert_eq!(session.home.as_ref().unwrap().label(), "Base");
+    assert_eq!(session.step_minutes, 30);
+    assert_eq!(session.default_days.to_string(), "Sun-Thu");
+
+    let mut store = Store::new(source(&path), file.clone(), false);
+    store
+        .update(|file| file.general.sort_mode = Some(SortMode::Manual))
+        .unwrap();
+    let mut expected = file;
+    expected.general.sort_mode = Some(SortMode::Manual);
+    assert_eq!(load_file_config(&source(&path)).unwrap(), expected);
 }
 
 #[test]
-fn merge_with_cli_carries_time_width_and_plain_into_session_seed() {
-    let cli = Cli::parse_from(["ztl", "--time", "07:30", "--width", "120", "--plain"]);
-    let merged = merge_with_cli(
-        &cli,
-        FileConfig::default(),
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(
-        merged.anchor_time,
-        Some(NaiveTime::from_hms_opt(7, 30, 0).unwrap())
-    );
-    assert_eq!(merged.width, Some(120));
-    assert!(merged.plain);
-}
-
-#[test]
-fn saved_anchor_width_and_plain_round_trip_when_cli_omits_them() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    save_session(&SessionConfig {
-        base_zones: vec!["UTC".to_string()],
-        extra_zones: Vec::new(),
-        ordered_zones: vec!["UTC".to_string()],
-        nhours: 12,
-        anchor: AnchorSpec::Explicit(NaiveTime::from_hms_opt(7, 30, 0).unwrap()),
-        width: Some(120),
-        plain: true,
-        save_path: path.clone(),
-        default_window: "09:00-17:00".to_string(),
-        work_hours: BTreeMap::new(),
-        shoulder_hours: 1,
-        sort_mode: SortMode::default(),
-        default_view: Default::default(),
-    })
-    .unwrap();
-
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        loaded,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(
-        merged.anchor_time,
-        Some(NaiveTime::from_hms_opt(7, 30, 0).unwrap())
-    );
-    assert_eq!(merged.width, Some(120));
-    assert!(merged.plain);
-}
-
-#[test]
-fn save_session_accepts_relative_explicit_config_path() {
-    let root = tempdir().unwrap();
-    let original_dir = std::env::current_dir().unwrap();
-    std::env::set_current_dir(root.path()).unwrap();
-
-    let result = save_session(&SessionConfig {
-        base_zones: vec!["UTC".to_string()],
-        extra_zones: Vec::new(),
-        ordered_zones: vec!["UTC".to_string()],
-        nhours: 12,
-        anchor: AnchorSpec::Now,
-        width: None,
-        plain: false,
-        save_path: std::path::PathBuf::from("config.toml"),
-        default_window: "09:00-17:00".to_string(),
-        work_hours: BTreeMap::new(),
-        shoulder_hours: 1,
-        sort_mode: SortMode::default(),
-        default_view: Default::default(),
-    });
-
-    std::env::set_current_dir(original_dir).unwrap();
-
-    result.unwrap();
-    assert!(root.path().join("config.toml").exists());
-}
-
-#[test]
-fn save_reload_preserves_zones_and_additive_zone_semantics() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    fs::write(
-        &path,
-        "[general]\nzones = [\"UTC\", \"Europe/London\"]\nzone = [\"Asia/Tokyo\"]\nnhours = 12\n",
-    )
-    .unwrap();
-
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path.clone()),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        loaded,
-        ConfigSource::new(None, path.clone()),
-    );
-
-    save_session(&SessionConfig::from(merged)).unwrap();
-
-    let reloaded = load_file_config(&ConfigSource::new(
-        Some(path),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let remerged = merge_with_cli(
-        &Cli::parse_from(["ztl", "--zones", "America/New_York"]),
-        reloaded,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(
-        remerged.ordered_zones,
-        vec!["America/New_York".to_string(), "Asia/Tokyo".to_string(),]
-    );
-}
-
-#[test]
-fn save_reload_preserves_reordered_mixed_bucket_visible_order_and_additive_semantics() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    fs::write(
-        &path,
-        "[general]\nzones = [\"UTC\", \"Europe/London\"]\nzone = [\"Asia/Tokyo\"]\nnhours = 12\n",
-    )
-    .unwrap();
-
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path.clone()),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let mut merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        loaded,
-        ConfigSource::new(None, path.clone()),
-    );
-    merged.ordered_zones = vec![
-        "Asia/Tokyo".to_string(),
-        "UTC".to_string(),
-        "Europe/London".to_string(),
-    ];
-
-    save_session(&SessionConfig::from(merged)).unwrap();
-
-    let reloaded = load_file_config(&ConfigSource::new(
-        Some(path.clone()),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let restart = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        reloaded.clone(),
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-    let remerged = merge_with_cli(
-        &Cli::parse_from(["ztl", "--zones", "America/New_York"]),
-        reloaded,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(
-        restart.ordered_zones,
-        vec!["Asia/Tokyo".to_string(), "Europe/London".to_string(),]
-    );
-    assert_eq!(
-        remerged.ordered_zones,
-        vec!["America/New_York".to_string(), "Asia/Tokyo".to_string(),]
-    );
-}
-
-#[test]
-fn shoulder_hours_round_trips_through_save_and_reload() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    save_session(&SessionConfig {
-        base_zones: vec!["UTC".to_string()],
-        extra_zones: Vec::new(),
-        ordered_zones: vec!["UTC".to_string()],
-        nhours: 12,
-        anchor: AnchorSpec::Now,
-        width: None,
-        plain: false,
-        save_path: path.clone(),
-        default_window: "09:00-17:00".to_string(),
-        work_hours: BTreeMap::new(),
-        shoulder_hours: 2,
-        sort_mode: SortMode::default(),
-        default_view: Default::default(),
-    })
-    .unwrap();
-
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        loaded,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(merged.shoulder_hours, 2);
-}
-
-#[test]
-fn cli_shoulder_hours_overrides_config() {
-    let file = FileConfig::from_parts(
-        vec!["UTC".into()],
-        vec![],
-        None,
-        "09:00-17:00".into(),
-        BTreeMap::new(),
-    );
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl", "--shoulder-hours", "3"]),
-        file,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(merged.shoulder_hours, 3);
-}
-
-#[test]
-fn default_shoulder_hours_is_1() {
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        FileConfig::default(),
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(merged.shoulder_hours, 1);
-}
-
-#[test]
-fn sort_mode_round_trips_through_save_and_reload() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    save_session(&SessionConfig {
-        base_zones: vec!["Europe/London".to_string()],
-        extra_zones: Vec::new(),
-        ordered_zones: vec!["Europe/London".to_string()],
-        nhours: 12,
-        anchor: AnchorSpec::Now,
-        width: None,
-        plain: false,
-        save_path: path.clone(),
-        default_window: "09:00-17:00".to_string(),
-        work_hours: BTreeMap::new(),
-        shoulder_hours: 1,
-        sort_mode: SortMode::LabelDesc,
-        default_view: Default::default(),
-    })
-    .unwrap();
-
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        loaded,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(merged.sort_mode, SortMode::LabelDesc);
-}
-
-#[test]
-fn missing_sort_mode_in_config_defaults_to_utc_offset_asc() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    fs::write(&path, "[general]\nzones = [\"Europe/London\"]\n").unwrap();
-
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        loaded,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert_eq!(merged.sort_mode, SortMode::UtcOffsetAsc);
-}
-
-#[test]
-fn utc_in_saved_zones_is_filtered_on_load() {
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    fs::write(
-        &path,
-        "[general]\nzones = [\"UTC\", \"Europe/London\"]\nordered_zones = [\"UTC\", \"Europe/London\"]\n",
-    )
-    .unwrap();
-
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        loaded,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
-    );
-
-    assert!(!merged.ordered_zones.iter().any(|zone| zone == "UTC"));
-    assert!(
-        merged
-            .ordered_zones
-            .iter()
-            .any(|zone| zone == "Europe/London")
-    );
-}
-
-#[test]
-fn default_zones_excludes_utc() {
-    use zonetimeline_tui::config::DEFAULT_ZONES;
-    for zone in &DEFAULT_ZONES {
-        assert_ne!(
-            zone.to_ascii_uppercase(),
-            "UTC",
-            "DEFAULT_ZONES should not contain UTC"
-        );
+fn bad_values_are_reported_with_the_file_name() {
+    for (text, problem) in [
+        ("not toml", "expected"),
+        ("[general]\nanchor_time = \"25:99\"\n", "anchor_time"),
+        ("[general]\nzones = [\"Mars/Olympus\"]\n", "Mars/Olympus"),
+        ("[overlap]\ndefault_window = \"nine\"\n", "nine"),
+        ("version = 3\n", "version 3"),
+        ("version = 2\n[[places]]\nzone = \"Łódź\"\n", "Łódź"),
+        (
+            "version = 2\n[[places]]\nzone = \"UTC\"\ndays = \"often\"\n",
+            "often",
+        ),
+        ("version = 2\n[home]\nzone = \"Nowhere\"\n", "Nowhere"),
+        ("version = 2\n[general]\nstep_minutes = 0\n", "step_minutes"),
+    ] {
+        let error = format!("{:#}", load(text).unwrap_err());
+        assert!(error.contains("failed to parse config file"), "{error}");
+        assert!(error.contains(problem), "{text:?}: {error}");
     }
 }
 
 #[test]
-fn default_view_round_trips_through_save_and_reload() {
-    use zonetimeline_tui::core::model::ViewMode;
-    let root = tempdir().unwrap();
-    let path = root.path().join("config.toml");
-    save_session(&SessionConfig {
-        base_zones: vec!["Europe/London".to_string()],
-        extra_zones: Vec::new(),
-        ordered_zones: vec!["Europe/London".to_string()],
-        nhours: 12,
-        anchor: AnchorSpec::Now,
-        width: None,
-        plain: false,
-        save_path: path.clone(),
-        default_window: "09:00-17:00".to_string(),
-        work_hours: BTreeMap::new(),
-        shoulder_hours: 1,
-        sort_mode: SortMode::default(),
-        default_view: ViewMode::Map,
-    })
-    .unwrap();
-
-    let loaded = load_file_config(&ConfigSource::new(
-        Some(path),
-        root.path().join("save.toml"),
-    ))
-    .unwrap();
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        loaded,
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
+fn command_line_values_win_over_the_file() {
+    let file = load(VERSION_1).unwrap();
+    let session = merge(
+        &[
+            "-n",
+            "48",
+            "-t",
+            "09:00",
+            "-w",
+            "60",
+            "--shoulder-hours",
+            "3",
+        ],
+        &file,
     );
-
-    assert_eq!(merged.default_view, ViewMode::Map);
+    assert_eq!(session.nhours, Some(48));
+    assert_eq!(session.anchor_time, NaiveTime::from_hms_opt(9, 0, 0));
+    assert_eq!(session.width, Some(60));
+    assert_eq!(session.shoulder_hours, 3);
+    assert!(merge(&["--plain"], &file).plain);
+    assert_eq!(
+        merge(&["--map"], &FileConfig::default()).default_view,
+        ViewMode::Map
+    );
 }
 
 #[test]
-fn cli_map_flag_forces_map_view() {
-    use zonetimeline_tui::core::model::ViewMode;
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl", "--map"]),
-        FileConfig::default(),
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
+fn zones_replaces_the_saved_list_and_zone_adds_to_it() {
+    let file = load(VERSION_1).unwrap();
+    assert_eq!(
+        zones(&merge(&["--zones", "Asia/Dubai,UTC"], &file)),
+        ["Asia/Dubai", "UTC"]
     );
-    assert_eq!(merged.default_view, ViewMode::Map);
+    assert_eq!(
+        zones(&merge(&["--zone", "Asia/Dubai"], &file)),
+        [
+            "UTC",
+            "Asia/Tokyo",
+            "Europe/London",
+            "America/New_York",
+            "Asia/Dubai"
+        ]
+    );
+    assert_eq!(
+        zones(&merge(&["--zones", "UTC", "--zone", "Asia/Dubai"], &file)),
+        ["UTC", "Asia/Dubai"]
+    );
 }
 
 #[test]
-fn default_view_defaults_to_timeline() {
-    use zonetimeline_tui::core::model::ViewMode;
-    let merged = merge_with_cli(
-        &Cli::parse_from(["ztl"]),
-        FileConfig::default(),
-        ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
+fn defaults_apply_without_a_config() {
+    let session = merge(&[], &FileConfig::default());
+    assert_eq!(&zones(&session)[..2], ["UTC", "local"]);
+    assert_eq!(session.nhours, None);
+    assert_eq!(session.step_minutes, 15);
+    assert_eq!(session.shoulder_hours, 1);
+    assert_eq!(session.sort_mode, SortMode::UtcOffsetAsc);
+    assert_eq!(session.default_view, ViewMode::Timeline);
+}
+
+#[test]
+fn reset_restores_defaults_and_keeps_a_backup() {
+    let dir = tempdir().unwrap();
+    let path = write(
+        dir.path(),
+        "version = 2\n[[places]]\nzone = \"Asia/Dubai\"\n",
     );
-    assert_eq!(merged.default_view, ViewMode::Timeline);
+    let before = fs::read_to_string(&path).unwrap();
+
+    let backup = reset_config(&source(&path)).unwrap().unwrap();
+    assert_eq!(fs::read_to_string(backup).unwrap(), before);
+    assert_eq!(
+        load_file_config(&source(&path)).unwrap(),
+        FileConfig::default()
+    );
+
+    let fresh = dir.path().join("new").join("config.toml");
+    assert_eq!(reset_config(&source(&fresh)).unwrap(), None);
+    assert!(fresh.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_keeps_a_symlinked_config_and_its_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempdir().unwrap();
+    let real = dir.path().join("dotfiles.toml");
+    fs::write(&real, "version = 2\n").unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+    let link = dir.path().join("config.toml");
+    symlink(&real, &link).unwrap();
+
+    let mut store = Store::new(source(&link), FileConfig::default(), false);
+    store
+        .update(|file| file.places.push(Place::new("Asia/Dubai")))
+        .unwrap();
+
+    assert!(link.is_symlink());
+    assert!(fs::read_to_string(&real).unwrap().contains("Asia/Dubai"));
+    assert_eq!(
+        fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
 }
