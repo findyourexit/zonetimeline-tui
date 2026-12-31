@@ -21,7 +21,7 @@ expression: "render_symbols(&state, 80, 28)"
 ┌Best Windows──────────────────────────┐┌Cursor Position───────────────────────┐
 │Times shown for UTC                   ││◆ Cursor 12:00 UTC · 2/6 core         │
 │● Fallback 15:00-16:00 (60m, 4/6)     ││UTC                12:00              │
-│                                      ││America/Los_Angel… 05:00 off          │
+│                                      ││Los_Angeles        05:00 off          │
 │                                      ││America/New_York   08:00 shldr        │
 │                                      ││Europe/London      13:00 core         │
 │                                      ││Europe/Berlin      14:00 core         │

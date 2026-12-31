@@ -112,7 +112,7 @@ pub fn build_picker_entries(now_utc: DateTime<Utc>) -> Vec<ZonePickerEntry> {
                 format_offset(offset_secs),
                 local.format("%H:%M")
             ),
-            search_key: format!("local {}", name.to_lowercase()),
+            search_key: search_text(&format!("local {name}")),
         });
     }
 
@@ -135,7 +135,7 @@ pub fn build_picker_entries(now_utc: DateTime<Utc>) -> Vec<ZonePickerEntry> {
                 format_offset(offset_secs),
                 local.format("%H:%M")
             ),
-            search_key: name.to_lowercase(),
+            search_key: search_text(&name),
             name,
         });
     }
@@ -143,17 +143,20 @@ pub fn build_picker_entries(now_utc: DateTime<Utc>) -> Vec<ZonePickerEntry> {
     entries
 }
 
-/// Return indices into `entries` whose `search_key` contains `filter` (case-insensitive).
-/// An empty filter returns all indices.
+/// Normalise text for picker matching: lowercase, with underscores as spaces.
+fn search_text(text: &str) -> String {
+    text.to_lowercase().replace('_', " ")
+}
+
+/// Return indices into `entries` whose `search_key` contains every word of
+/// `filter` (case-insensitive). An empty filter returns all indices.
 pub fn refilter(entries: &[ZonePickerEntry], filter: &str) -> Vec<usize> {
-    if filter.is_empty() {
-        return (0..entries.len()).collect();
-    }
-    let lower = filter.to_lowercase();
+    let filter = search_text(filter);
+    let words: Vec<&str> = filter.split_whitespace().collect();
     entries
         .iter()
         .enumerate()
-        .filter(|(_, entry)| entry.search_key.contains(&lower))
+        .filter(|(_, entry)| words.iter().all(|word| entry.search_key.contains(word)))
         .map(|(i, _)| i)
         .collect()
 }

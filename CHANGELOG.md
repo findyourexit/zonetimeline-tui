@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The cursor now opens on the current time and follows it until you move it. <kbd>n</kbd> returns to the exact current minute and resumes following.
+- Zone names too long for their column now drop the region first, so `America/Argentina/Buenos_Aires` shows as `Buenos_Aires` rather than losing the city.
+
+### Fixed
+
+- A crash when a zone name containing accented or other non-ASCII characters was typed into the add box or passed to `--zone` / `--zones`.
+- A cursor you had moved jumped forward an hour each time the clock passed the hour.
+- Many zones, including `Europe/Amsterdam`, `Europe/Stockholm` and `US/Pacific`, were drawn on the equator of the world map instead of at their real location.
+- Status and error messages never appeared in the world map view.
+- The zone picker found nothing for names typed with spaces, such as `new york`.
+- <kbd>J</kbd> / <kbd>K</kbd> did nothing, without explanation, outside Manual sort. They now say why.
+- The help overlay omitted <kbd>m</kbd> and cut off the zone-move description.
+
 ## [0.4.1] - 2026-09-24
 
 ### Changed

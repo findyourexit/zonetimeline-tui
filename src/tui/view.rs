@@ -537,11 +537,18 @@ fn render_timeline(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &
     }
 }
 
-/// Truncate a zone label to `width` columns, appending `…` when it overflows.
+/// Fit a zone label to `width` columns, dropping leading region segments first so
+/// the city stays readable, then appending `…` if it still overflows.
 fn fit_label(label: &str, width: usize) -> String {
-    let count = label.chars().count();
-    if count <= width {
-        return label.chars().collect();
+    let mut label = label;
+    while label.chars().count() > width {
+        let Some((_, rest)) = label.split_once('/') else {
+            break;
+        };
+        label = rest;
+    }
+    if label.chars().count() <= width {
+        return label.to_string();
     }
     if width <= 1 {
         return label.chars().take(width).collect();
@@ -959,6 +966,11 @@ fn render_help(buffer: &mut Buffer, area: Rect, palette: &Palette) {
         Span::styled(format!("{:<key_col$}", "n"), key_style),
         Span::styled("Jump cursor to now", desc_style),
     ]));
+    lines.push(Line::from(vec![
+        Span::raw(indent),
+        Span::styled(format!("{:<key_col$}", "m"), key_style),
+        Span::styled("Switch timeline / map", desc_style),
+    ]));
     lines.push(Line::from(""));
 
     // --- Zone Management ---
@@ -989,7 +1001,7 @@ fn render_help(buffer: &mut Buffer, area: Rect, palette: &Palette) {
     lines.push(Line::from(vec![
         Span::raw(indent),
         Span::styled(format!("{:<key_col$}", "J / K"), key_style),
-        Span::styled("Move zone up/down (Manual sort)", desc_style),
+        Span::styled("Move zone up/down (Manual)", desc_style),
     ]));
     lines.push(Line::from(""));
 
@@ -1549,7 +1561,12 @@ fn render_map(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palet
     ])
     .areas(inner);
 
-    render_map_legend(buffer, legend_area, palette);
+    // A message takes over the legend line, so the map never resizes for it.
+    match &state.status {
+        Some(status) => Paragraph::new(Span::styled(status.as_str(), palette.style(Role::Caution)))
+            .render(legend_area, buffer),
+        None => render_map_legend(buffer, legend_area, palette),
+    }
     render_map_canvas(buffer, canvas_area, state, palette, cursor);
     render_map_status(buffer, status_area, state, palette, cursor);
 }

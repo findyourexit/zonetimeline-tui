@@ -100,7 +100,7 @@ Each zone is shown as a continuous **availability ribbon** rather than a grid of
 
 - Every minute is one of three states: **Core** work hours, **shoulder** time (±`--shoulder-hours`), or **Off**-hours, each with its own colour (and a distinct shade character in monochrome). A one-line **legend** in the header spells out the colours and markers, so nothing needs memorising.
 - An **Overlap** strip beneath the ribbons shows when people are mutually available, drawn as a braille histogram whose dot height reflects how many zones are reachable. A summary line names the best meeting window inline, including its UTC time, length, reach (e.g. `4/6`), and tier (*ideal* / *feasible* / *fallback*).
-- A movable **cursor** (`◆`, 30-minute steps) drives the **At cursor** inspector, which lists the exact local time and status for every zone at that instant; a separate `▼` marker tracks **now**.
+- A movable **cursor** (`◆`, 30-minute steps) drives the **At cursor** inspector, which lists the exact local time and status for every zone at that instant. It opens on the current time and follows it until you move it; a separate `▼` marker then tracks **now**.
 
 Rendering adapts to your terminal's colour support: 24-bit truecolour, falling back to 16-colour, then to monochrome block shading.
 
@@ -124,7 +124,7 @@ Press <kbd>m</kbd> to swap the timeline for a **world map** — every configured
 - The map keeps its proportions at any size: it reflows to fill the terminal, **tiles horizontally** to fill a wide pane (the world wraps like a cylinder) and letterboxes any surplus vertical space, and adapts to your terminal's colour support (truecolour → 16-colour → monochrome) just like the timeline.
 
 > [!NOTE]
-> The coastlines (provided by [Natural Earth](https://www.naturalearthdata.com/) – `ne_110m_coastline`) and per-zone coordinates (from the [IANA time zone database](https://www.iana.org/time-zones) – `zone1970.tab`) are both vendored into `src/tui/map/` as generated tables so the build stays offline. Regenerate them from pinned upstream revisions with `cargo xtask gen-map-data`. CI re-runs the generator and fails on any drift.
+> The coastlines (provided by [Natural Earth](https://www.naturalearthdata.com/) – `ne_110m_coastline`) and per-zone coordinates (from the [IANA time zone database](https://www.iana.org/time-zones) – `zone1970.tab`, `zone.tab` and `backward`) are both vendored into `src/tui/map/` as generated tables so the build stays offline. Regenerate them from pinned upstream revisions with `cargo xtask gen-map-data`. CI re-runs the generator and fails on any drift.
 
 ## TUI Controls
 
@@ -229,7 +229,7 @@ This project was inspired by [zonetimeline](https://github.com/jvrsantacruz/zone
 The map feature bundles two public-domain datasets:
 
 - Coastlines from [Natural Earth](https://www.naturalearthdata.com/) (`ne_110m_coastline`).
-- Per-zone coordinates from the [IANA time zone database](https://www.iana.org/time-zones) (`zone1970.tab`).
+- Per-zone coordinates from the [IANA time zone database](https://www.iana.org/time-zones) (`zone1970.tab`, `zone.tab` and `backward`).
 
 ## License
 

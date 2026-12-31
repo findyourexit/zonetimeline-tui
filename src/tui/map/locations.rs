@@ -90,6 +90,46 @@ mod tests {
     }
 
     #[test]
+    fn every_named_place_has_a_real_coordinate() {
+        // Names that describe a time standard rather than a place.
+        let standards = [
+            "CET",
+            "CST6CDT",
+            "EET",
+            "EST",
+            "EST5EDT",
+            "GMT",
+            "GMT+0",
+            "GMT-0",
+            "GMT0",
+            "Greenwich",
+            "HST",
+            "MET",
+            "MST",
+            "MST7MDT",
+            "PST8PDT",
+            "UCT",
+            "UTC",
+            "Universal",
+            "WET",
+            "Zulu",
+        ];
+        let unplaced: Vec<&str> = crate::core::timezones::all_timezones()
+            .iter()
+            .filter(|tz| locate(&ZoneHandle::Named(**tz), now()).placement == Placement::Offset)
+            .map(|tz| tz.name())
+            .filter(|name| !name.starts_with("Etc/") && !standards.contains(name))
+            .collect();
+        assert!(unplaced.is_empty(), "no coordinate for {unplaced:?}");
+    }
+
+    #[test]
+    fn iceland_is_not_placed_at_its_link_target_in_africa() {
+        let loc = locate(&parse_zone("Iceland").unwrap(), now());
+        assert!(loc.lat > 60.0, "got {}", loc.lat);
+    }
+
+    #[test]
     fn every_vendored_coordinate_is_in_range() {
         for (name, lat, lon) in ZONE_COORDS {
             assert!((-90.0..=90.0).contains(&(*lat as f64)), "{name} lat {lat}");

@@ -5,6 +5,13 @@ use zonetimeline_tui::core::model::{AnchorSpec, ComparisonModel, SortMode};
 use zonetimeline_tui::core::timezones::{ZoneHandle, format_utc_offset, parse_zone};
 
 #[test]
+fn parse_zone_rejects_non_ascii_input_without_panicking() {
+    for input in ["Łódź", "東京都", "éé", "UTC+1é", "UTC+é1", "GMT–4"] {
+        assert!(parse_zone(input).is_err(), "{input:?} should be rejected");
+    }
+}
+
+#[test]
 fn parse_zone_accepts_local_utc_offsets_and_iana_names() {
     assert!(parse_zone("local").is_ok());
     assert!(parse_zone("UTC").is_ok());

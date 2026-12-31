@@ -127,7 +127,9 @@ pub fn all_timezones() -> &'static [Tz] {
 /// Check if a string starts with a `UTC` or `GMT` prefix followed by more characters.
 fn has_utc_prefix(input: &str) -> bool {
     input.len() > 3
-        && (input[..3].eq_ignore_ascii_case("utc") || input[..3].eq_ignore_ascii_case("gmt"))
+        && input.get(..3).is_some_and(|prefix| {
+            prefix.eq_ignore_ascii_case("utc") || prefix.eq_ignore_ascii_case("gmt")
+        })
 }
 
 /// Format a UTC offset in seconds as `±HH:MM` (e.g., `+10:00`, `-04:00`, `+00:00`).
@@ -166,7 +168,8 @@ fn parse_utc_offset(input: &str, whole: &str) -> Result<FixedOffset, TimezoneErr
     let (hours, minutes) = if let Some((hours, minutes)) = rest.split_once(':') {
         (hours, minutes)
     } else if rest.len() > 2 {
-        (&rest[..2], &rest[2..])
+        rest.split_at_checked(2)
+            .ok_or_else(|| TimezoneError::Unknown(whole.to_string()))?
     } else {
         (rest, "0")
     };
