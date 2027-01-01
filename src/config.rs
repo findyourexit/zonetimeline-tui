@@ -19,8 +19,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::NaiveTime;
 use directories::ProjectDirs;
+use jiff::civil::Time;
 use serde::{Deserialize, Serialize};
 
 use crate::cli::Cli;
@@ -300,8 +300,7 @@ fn parse_config(raw: &str) -> Result<FileConfig> {
         );
     }
     if let Some(time) = &file.general.anchor_time {
-        NaiveTime::parse_from_str(time, "%H:%M")
-            .with_context(|| format!("invalid anchor_time {time:?}"))?;
+        Time::strptime("%H:%M", time).with_context(|| format!("invalid anchor_time {time:?}"))?;
     }
     if let Some(step) = file.general.step_minutes
         && !(1..=MAX_STEP_MINUTES).contains(&step)
@@ -473,7 +472,7 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> SessionConfig {
         nhours: cli.nhours.or(general.nhours),
         anchor_time: cli.time.or_else(|| {
             let time = general.anchor_time.as_deref()?;
-            NaiveTime::parse_from_str(time, "%H:%M").ok()
+            Time::strptime("%H:%M", time).ok()
         }),
         width: cli.width.or(general.width),
         plain: cli.plain || general.plain,

@@ -6,8 +6,8 @@
 //! help overlay intercept keys before the main keybinding table.
 
 use anyhow::Result;
-use chrono::Utc;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use jiff::Timestamp;
 use std::time::Duration;
 
 use crate::core::windows::WEEK;
@@ -21,7 +21,7 @@ pub fn run(mut state: AppState) -> Result<()> {
     let _guard = TerminalGuard;
 
     loop {
-        state.refresh_now(Utc::now())?;
+        state.refresh_now(Timestamp::now())?;
 
         terminal.draw(|frame| {
             let area = frame.area();

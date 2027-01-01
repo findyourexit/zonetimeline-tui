@@ -6,7 +6,8 @@
 //! series — accurate to a fraction of a degree, far finer than one map cell,
 //! and dependency-free.
 
-use chrono::{DateTime, Datelike, Timelike, Utc};
+use jiff::Timestamp;
+use jiff::tz::Offset;
 use std::f64::consts::PI;
 
 use crate::tui::map::projection::wrap_lon;
@@ -22,10 +23,11 @@ pub struct SunPosition {
 }
 
 /// Compute the subsolar point for `instant` (NOAA low-order approximation).
-pub fn subsolar(instant: DateTime<Utc>) -> SunPosition {
-    let day = instant.ordinal() as f64; // 1..=366
+pub fn subsolar(instant: Timestamp) -> SunPosition {
+    let utc = Offset::UTC.to_datetime(instant);
+    let day = f64::from(utc.day_of_year()); // 1..=366
     let hour =
-        instant.hour() as f64 + instant.minute() as f64 / 60.0 + instant.second() as f64 / 3600.0;
+        f64::from(utc.hour()) + f64::from(utc.minute()) / 60.0 + f64::from(utc.second()) / 3600.0;
 
     // Fractional year (radians).
     let gamma = 2.0 * PI / 365.0 * (day - 1.0 + (hour - 12.0) / 24.0);
@@ -71,10 +73,11 @@ pub fn is_night(sun: &SunPosition, lat: f64, lon: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
-    fn at(y: i32, m: u32, d: u32, h: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap()
+    fn at(y: i16, m: i8, d: i8, h: i8) -> Timestamp {
+        Offset::UTC
+            .to_timestamp(jiff::civil::date(y, m, d).at(h, 0, 0, 0))
+            .unwrap()
     }
 
     #[test]

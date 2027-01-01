@@ -4,9 +4,9 @@
 //! go-to box), the 48 half-hour [`TIME_SLOTS`] used by the window editor, and
 //! functions for building and filtering the timezone picker list.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
-use crate::core::timezones::{ZoneHandle, all_timezones};
+use crate::core::timezones::{all_timezones, parse_zone};
 use crate::core::windows::Weekdays;
 
 /// Which pane of the Edit Window modal currently has focus.
@@ -87,49 +87,49 @@ pub enum Modal {
 
 /// Build the full list of timezone picker entries, including a "local" entry
 /// (the host's system timezone) followed by every IANA zone except the synonyms of UTC.
-pub fn build_picker_entries(now_utc: DateTime<Utc>) -> Vec<ZonePickerEntry> {
+pub fn build_picker_entries(now_utc: Timestamp) -> Vec<ZonePickerEntry> {
     let mut entries = Vec::with_capacity(600);
 
     // "local" entry
     if let Ok(name) = iana_time_zone::get_timezone()
-        && let Ok(tz) = name.parse::<chrono_tz::Tz>()
+        && let Ok(handle) = parse_zone(&name)
     {
-        let handle = ZoneHandle::Named(tz);
         let local = handle.local_time(now_utc);
-        let offset_secs = local.offset().local_minus_utc();
+        let offset_secs = handle.utc_offset_seconds(now_utc);
         entries.push(ZonePickerEntry {
             name: "local".to_string(),
             display: format!(
                 "local ({})  ({}, {})",
                 name,
                 format_offset(offset_secs),
-                local.format("%H:%M")
+                local.strftime("%H:%M")
             ),
             search_key: search_text(&format!("local {name}")),
         });
     }
 
     // All IANA timezones (UTC once, without its synonyms)
-    for tz in all_timezones() {
-        let name = tz.name().to_string();
+    for name in all_timezones() {
         if matches!(
             name.as_str(),
             "GMT" | "Etc/UTC" | "Etc/GMT" | "Etc/Greenwich"
         ) {
             continue;
         }
-        let handle = ZoneHandle::Named(*tz);
+        let Ok(handle) = parse_zone(name) else {
+            continue;
+        };
         let local = handle.local_time(now_utc);
-        let offset_secs = local.offset().local_minus_utc();
+        let offset_secs = handle.utc_offset_seconds(now_utc);
         entries.push(ZonePickerEntry {
             display: format!(
                 "{}  ({}, {})",
                 name,
                 format_offset(offset_secs),
-                local.format("%H:%M")
+                local.strftime("%H:%M")
             ),
-            search_key: search_text(&name),
-            name,
+            search_key: search_text(name),
+            name: name.clone(),
         });
     }
 

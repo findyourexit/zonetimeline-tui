@@ -3,19 +3,20 @@
 //! Accepts IANA names (`America/New_York`), the special token `local`,
 //! bare `UTC`/`GMT`, and UTC-offset strings like `UTC+5:30` or `GMT-4`.
 
-use chrono::{
-    DateTime, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc,
-};
-use chrono_tz::Tz;
+use std::sync::OnceLock;
+
+use jiff::civil::DateTime;
+use jiff::tz::{AmbiguousOffset, Offset, TimeZone};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use thiserror::Error;
 
 /// An opaque handle to a resolved timezone — either an IANA name or a fixed offset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ZoneHandle {
     /// A named IANA timezone (e.g. `America/New_York`). DST-aware.
-    Named(Tz),
+    Named(TimeZone),
     /// A fixed UTC offset (e.g. `UTC+5:30`). No DST transitions.
-    Fixed(FixedOffset),
+    Fixed(Offset),
 }
 
 /// Errors produced when a timezone string cannot be resolved.
@@ -27,7 +28,7 @@ pub enum TimezoneError {
 
 impl ZoneHandle {
     /// Coordinated Universal Time.
-    pub const UTC: Self = Self::Fixed(FixedOffset::east_opt(0).unwrap());
+    pub const UTC: Self = Self::Fixed(Offset::UTC);
 
     /// Return a deduplication key that is stable across input aliases.
     ///
@@ -35,8 +36,16 @@ impl ZoneHandle {
     /// seconds-east-of-UTC value so that e.g. `UTC+0` and `GMT` collapse.
     pub fn identity_key(&self) -> String {
         match self {
-            Self::Named(tz) => format!("named:{tz}"),
-            Self::Fixed(offset) => format!("fixed:{}", offset.local_minus_utc()),
+            Self::Named(tz) => format!("named:{}", tz.iana_name().unwrap_or_default()),
+            Self::Fixed(offset) => format!("fixed:{}", offset.seconds()),
+        }
+    }
+
+    /// The IANA name, or `None` for a fixed offset.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Named(tz) => tz.iana_name(),
+            Self::Fixed(_) => None,
         }
     }
 
@@ -63,54 +72,53 @@ impl ZoneHandle {
         trimmed.to_string()
     }
 
-    /// Convert a UTC instant to local time in this zone.
-    pub fn local_time(&self, anchor: DateTime<Utc>) -> DateTime<FixedOffset> {
-        match self {
-            Self::Named(tz) => anchor.with_timezone(tz).fixed_offset(),
-            Self::Fixed(offset) => anchor.with_timezone(offset),
-        }
+    /// What clocks here read at `instant`.
+    pub fn local_time(&self, instant: Timestamp) -> DateTime {
+        self.offset(instant).to_datetime(instant)
     }
 
     /// The instant at which clocks here read `local`: the first of the two when
     /// clocks go back, `None` when they skip it.
-    pub fn instant_at(&self, local: NaiveDateTime) -> Option<DateTime<Utc>> {
-        match self {
-            Self::Named(tz) => tz
-                .from_local_datetime(&local)
-                .earliest()
-                .map(|t| t.to_utc()),
-            Self::Fixed(offset) => offset
-                .from_local_datetime(&local)
-                .earliest()
-                .map(|t| t.to_utc()),
-        }
+    pub fn instant_at(&self, local: DateTime) -> Option<Timestamp> {
+        let offset = match self {
+            Self::Named(tz) => match tz.to_ambiguous_timestamp(local).offset() {
+                AmbiguousOffset::Unambiguous { offset } => offset,
+                AmbiguousOffset::Fold { before, .. } => before,
+                AmbiguousOffset::Gap { .. } => return None,
+            },
+            Self::Fixed(offset) => *offset,
+        };
+        offset.to_timestamp(local).ok()
     }
 
     /// The calendar day containing `instant` here, as `[start, end)`. Lasts 23 or
     /// 25 hours when the clocks change.
-    pub fn day_containing(&self, instant: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
-        let date = self.local_time(instant).date_naive();
-        let start = self.day_start(date).unwrap_or(instant);
-        let end = date
-            .succ_opt()
-            .and_then(|next| self.day_start(next))
-            .unwrap_or(start + Duration::days(1));
+    pub fn day_containing(&self, instant: Timestamp) -> (Timestamp, Timestamp) {
+        let tz = match self {
+            Self::Named(tz) => tz.clone(),
+            Self::Fixed(offset) => TimeZone::fixed(*offset),
+        };
+        let now = ZonedDateTime::new(instant, tz);
+        let start = now.start_of_day().map_or(instant, |day| day.timestamp());
+        let end = now
+            .tomorrow()
+            .and_then(|next| next.start_of_day())
+            .map_or_else(
+                |_| start + SignedDuration::from_hours(24),
+                |day| day.timestamp(),
+            );
         (start, end)
     }
 
-    /// First instant of `date`. Some zones skip midnight itself.
-    fn day_start(&self, date: NaiveDate) -> Option<DateTime<Utc>> {
-        let midnight = date.and_hms_opt(0, 0, 0)?;
-        (0..=12).find_map(|quarter| self.instant_at(midnight + Duration::minutes(quarter * 15)))
+    /// UTC offset in seconds at `instant` (positive = east of UTC).
+    pub fn utc_offset_seconds(&self, instant: Timestamp) -> i32 {
+        self.offset(instant).seconds()
     }
 
-    /// Current UTC offset in seconds (positive = east of UTC).
-    ///
-    /// For named zones this is DST-aware at `now_utc`.
-    pub fn utc_offset_seconds(&self, now_utc: DateTime<Utc>) -> i32 {
+    fn offset(&self, instant: Timestamp) -> Offset {
         match self {
-            Self::Named(tz) => now_utc.with_timezone(tz).offset().fix().local_minus_utc(),
-            Self::Fixed(offset) => offset.local_minus_utc(),
+            Self::Named(tz) => tz.to_offset(instant),
+            Self::Fixed(offset) => *offset,
         }
     }
 }
@@ -127,33 +135,59 @@ pub fn parse_zone(input: &str) -> Result<ZoneHandle, TimezoneError> {
 
     if trimmed.eq_ignore_ascii_case("local") {
         if let Ok(name) = iana_time_zone::get_timezone()
-            && let Ok(tz) = name.parse::<Tz>()
+            && let Some(tz) = named_zone(&name)
         {
             return Ok(ZoneHandle::Named(tz));
         }
 
-        return Ok(ZoneHandle::Fixed(Local::now().offset().fix()));
+        return Ok(ZoneHandle::Fixed(
+            TimeZone::system().to_offset(Timestamp::now()),
+        ));
     }
 
     if trimmed.eq_ignore_ascii_case("utc") || trimmed.eq_ignore_ascii_case("gmt") {
-        return Ok(ZoneHandle::Fixed(FixedOffset::east_opt(0).unwrap()));
+        return Ok(ZoneHandle::UTC);
     }
 
     if has_utc_prefix(trimmed) {
         let prefix_len = 3;
-        let offset = parse_utc_offset(&trimmed[prefix_len..], trimmed)?;
-        return Ok(ZoneHandle::Fixed(offset));
+        return match (
+            parse_utc_offset(&trimmed[prefix_len..], trimmed),
+            named_zone(trimmed),
+        ) {
+            (Ok(offset), _) => Ok(ZoneHandle::Fixed(offset)),
+            // `GMT0` is a zone name, not an offset.
+            (Err(_), Some(tz)) => Ok(ZoneHandle::Named(tz)),
+            (Err(error), None) => Err(error),
+        };
     }
 
-    trimmed
-        .parse::<Tz>()
+    named_zone(trimmed)
         .map(ZoneHandle::Named)
-        .map_err(|_| TimezoneError::Unknown(trimmed.to_string()))
+        .ok_or_else(|| TimezoneError::Unknown(trimmed.to_string()))
 }
 
-/// Return a static slice of all known IANA timezones.
-pub fn all_timezones() -> &'static [Tz] {
-    &chrono_tz::TZ_VARIANTS
+/// Look up an IANA zone. Names are case-sensitive, so that `japan` can mean the
+/// country rather than the old zone `Japan`.
+fn named_zone(name: &str) -> Option<TimeZone> {
+    all_timezones()
+        .binary_search_by(|known| known.as_str().cmp(name))
+        .ok()?;
+    TimeZone::get(name).ok()
+}
+
+/// Every known IANA timezone name, in byte order.
+pub fn all_timezones() -> &'static [String] {
+    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names: Vec<String> = jiff::tz::db()
+            .available()
+            .map(|name| name.as_str().to_string())
+            .filter(|name| name != "Factory") // a placeholder for an unset clock
+            .collect();
+        names.sort_unstable();
+        names
+    })
 }
 
 /// Check if a string starts with a `UTC` or `GMT` prefix followed by more characters.
@@ -187,8 +221,8 @@ pub fn format_utc_offset_short(offset_seconds: i32) -> String {
     }
 }
 
-/// Parse the numeric portion of a `UTC±H[:MM]` string into a [`FixedOffset`].
-fn parse_utc_offset(input: &str, whole: &str) -> Result<FixedOffset, TimezoneError> {
+/// Parse the numeric portion of a `UTC±H[:MM]` string into an [`Offset`].
+fn parse_utc_offset(input: &str, whole: &str) -> Result<Offset, TimezoneError> {
     let Some(sign) = input.chars().next() else {
         return Err(TimezoneError::Unknown(whole.to_string()));
     };
@@ -220,5 +254,75 @@ fn parse_utc_offset(input: &str, whole: &str) -> Result<FixedOffset, TimezoneErr
     let seconds = hours * 3600 + minutes * 60;
     let seconds = if sign == '-' { -seconds } else { seconds };
 
-    FixedOffset::east_opt(seconds).ok_or_else(|| TimezoneError::Unknown(whole.to_string()))
+    Offset::from_seconds(seconds).map_err(|_| TimezoneError::Unknown(whole.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_zone_can_be_used() {
+        for name in all_timezones() {
+            assert!(parse_zone(name).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn recent_rule_changes_are_known() {
+        // All three stopped changing their clocks, or changed offset, in 2026.
+        for (zone, hours) in [
+            ("America/Vancouver", -7),
+            ("America/Edmonton", -6),
+            ("Africa/Casablanca", 0),
+        ] {
+            let offset = parse_zone(zone)
+                .unwrap()
+                .utc_offset_seconds("2027-01-01T12:00:00Z".parse().unwrap());
+            assert_eq!(offset, hours * 3600, "{zone}");
+        }
+    }
+
+    #[test]
+    fn days_follow_the_local_calendar() {
+        for (zone, instant, start, end) in [
+            // Clocks skip 01:00, so the day is 23 hours long.
+            (
+                "Europe/London",
+                "2027-03-28T12:00:00Z",
+                "2027-03-28T00:00:00Z",
+                "2027-03-28T23:00:00Z",
+            ),
+            // Clocks repeat 01:00, so the day is 25 hours long.
+            (
+                "Europe/London",
+                "2027-10-31T12:00:00Z",
+                "2027-10-30T23:00:00Z",
+                "2027-11-01T00:00:00Z",
+            ),
+            // Midnight itself is skipped, so the day starts at 01:00.
+            (
+                "America/Sao_Paulo",
+                "2015-10-18T12:00:00Z",
+                "2015-10-18T03:00:00Z",
+                "2015-10-19T02:00:00Z",
+            ),
+            // Samoa skipped 30 December 2011 altogether.
+            (
+                "Pacific/Apia",
+                "2011-12-29T20:00:00Z",
+                "2011-12-29T10:00:00Z",
+                "2011-12-30T10:00:00Z",
+            ),
+        ] {
+            let day = parse_zone(zone)
+                .unwrap()
+                .day_containing(instant.parse().unwrap());
+            assert_eq!(
+                day,
+                (start.parse().unwrap(), end.parse().unwrap()),
+                "{zone} {instant}"
+            );
+        }
+    }
 }

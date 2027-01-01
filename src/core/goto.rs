@@ -1,6 +1,7 @@
 //! Parse what the user types into the go-to box.
 
-use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
+use jiff::civil::{Date, Time};
+use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use super::timezones::ZoneHandle;
@@ -22,9 +23,9 @@ pub enum GotoError {
 /// reads them as UTC. `+2h`, `-45m` and `+1d` are relative to `current`.
 pub fn parse_goto(
     input: &str,
-    current: DateTime<Utc>,
+    current: Timestamp,
     home: &ZoneHandle,
-) -> Result<Option<DateTime<Utc>>, GotoError> {
+) -> Result<Option<Timestamp>, GotoError> {
     let text = input.trim().to_ascii_lowercase();
     if matches!(text.as_str(), "" | "now" | "live") {
         return Ok(None);
@@ -37,19 +38,19 @@ pub fn parse_goto(
         Some(rest) => (rest.trim_end(), &ZoneHandle::UTC),
         None => (text.as_str(), home),
     };
-    let viewed = zone.local_time(current).naive_local();
+    let viewed = zone.local_time(current);
     let (date, time) = match text.split_once([' ', 't']) {
         Some((date, time)) if date.contains('-') => (parse_date(date)?, parse_clock(time.trim())?),
         _ if text.contains('-') => (parse_date(text)?, viewed.time()),
         _ => (viewed.date(), parse_clock(text)?),
     };
-    zone.instant_at(date.and_time(time))
+    zone.instant_at(date.to_datetime(time))
         .map(Some)
         .ok_or(GotoError::Skipped)
 }
 
 /// `+2h`, `-45m`, `+1d`, `+1.5h`; a bare number means hours.
-fn parse_relative(text: &str, current: DateTime<Utc>) -> Result<DateTime<Utc>, GotoError> {
+fn parse_relative(text: &str, current: Timestamp) -> Result<Timestamp, GotoError> {
     let (number, minutes_per_unit) = match text.as_bytes().last() {
         Some(b'd') => (&text[..text.len() - 1], 24.0 * 60.0),
         Some(b'h') => (&text[..text.len() - 1], 60.0),
@@ -64,17 +65,18 @@ fn parse_relative(text: &str, current: DateTime<Utc>) -> Result<DateTime<Utc>, G
     if !number.is_finite() {
         return Err(GotoError::Unrecognised);
     }
-    Duration::try_minutes((number * minutes_per_unit).round() as i64)
-        .and_then(|offset| current.checked_add_signed(offset))
-        .ok_or(GotoError::OutOfRange)
+    let seconds = (number * minutes_per_unit).round() * 60.0;
+    current
+        .checked_add(SignedDuration::from_secs(seconds as i64))
+        .map_err(|_| GotoError::OutOfRange)
 }
 
-fn parse_date(text: &str) -> Result<NaiveDate, GotoError> {
-    NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| GotoError::Unrecognised)
+fn parse_date(text: &str) -> Result<Date, GotoError> {
+    Date::strptime("%Y-%m-%d", text).map_err(|_| GotoError::Unrecognised)
 }
 
 /// `15:30`, `1530`, `15`, `3pm`, `3:30 pm`.
-fn parse_clock(text: &str) -> Result<NaiveTime, GotoError> {
+fn parse_clock(text: &str) -> Result<Time, GotoError> {
     let (digits, meridiem) = if let Some(rest) = text.strip_suffix("am") {
         (rest.trim_end(), Some(0))
     } else if let Some(rest) = text.strip_suffix("pm") {
@@ -91,14 +93,14 @@ fn parse_clock(text: &str) -> Result<NaiveTime, GotoError> {
         None if digits.len() > 2 => digits.split_at(digits.len() - 2),
         None => (digits, "0"),
     };
-    let hour: u32 = hour.parse().map_err(|_| GotoError::Unrecognised)?;
-    let minute: u32 = minute.parse().map_err(|_| GotoError::Unrecognised)?;
+    let hour: i8 = hour.parse().map_err(|_| GotoError::Unrecognised)?;
+    let minute: i8 = minute.parse().map_err(|_| GotoError::Unrecognised)?;
     let hour = match meridiem {
         Some(offset) if (1..=12).contains(&hour) => hour % 12 + offset,
         Some(_) => return Err(GotoError::Unrecognised),
         None => hour,
     };
-    NaiveTime::from_hms_opt(hour, minute, 0).ok_or(GotoError::Unrecognised)
+    Time::new(hour, minute, 0, 0).map_err(|_| GotoError::Unrecognised)
 }
 
 #[cfg(test)]
@@ -110,7 +112,7 @@ mod tests {
         let current = "2027-03-27T22:10:00Z".parse().unwrap(); // Sat 22:10 in London
         let home = parse_zone("Europe/London").unwrap();
         parse_goto(input, current, &home)
-            .map(|found| found.map(|t| t.format("%Y-%m-%d %H:%M").to_string()))
+            .map(|found| found.map(|t| t.strftime("%Y-%m-%d %H:%M").to_string()))
     }
 
     #[test]

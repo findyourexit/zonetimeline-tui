@@ -5,11 +5,6 @@ all-features = true
 [advisories]
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
-# Unmaintained, not vulnerable. Remove both once ztl has moved to jiff.
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; moving to jiff in 0.7.0" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained; moving to jiff in 0.7.0" },
-]
 
 [licenses]
 allow = [

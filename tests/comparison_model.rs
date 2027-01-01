@@ -1,6 +1,8 @@
 mod support;
 
-use chrono::{DateTime, FixedOffset, NaiveTime, TimeZone, Utc};
+use jiff::Timestamp;
+use jiff::civil::time;
+use jiff::tz::Offset;
 use zonetimeline_tui::core::model::{ComparisonModel, SessionConfig, SortMode};
 use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::core::timezones::{ZoneHandle, format_utc_offset, parse_zone};
@@ -12,7 +14,7 @@ fn build(session: SessionConfig) -> anyhow::Result<ComparisonModel> {
     ComparisonModel::build(session, instant)
 }
 
-fn utc(text: &str) -> DateTime<Utc> {
+fn utc(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
 
@@ -81,15 +83,15 @@ fn sort_mode_default_is_utc_offset_asc() {
 
 #[test]
 fn utc_offset_seconds_returns_zero_for_utc() {
-    let handle = ZoneHandle::Fixed(FixedOffset::east_opt(0).unwrap());
-    let now = Utc.with_ymd_and_hms(2026, 4, 1, 12, 0, 0).unwrap();
+    let handle = ZoneHandle::Fixed(Offset::UTC);
+    let now = "2026-04-01T12:00:00Z".parse().unwrap();
     assert_eq!(handle.utc_offset_seconds(now), 0);
 }
 
 #[test]
 fn utc_offset_seconds_returns_correct_value_for_fixed_offset() {
-    let handle = ZoneHandle::Fixed(FixedOffset::east_opt(5 * 3600 + 30 * 60).unwrap());
-    let now = Utc.with_ymd_and_hms(2026, 4, 1, 12, 0, 0).unwrap();
+    let handle = ZoneHandle::Fixed(Offset::from_seconds(5 * 3600 + 30 * 60).unwrap());
+    let now = "2026-04-01T12:00:00Z".parse().unwrap();
     assert_eq!(handle.utc_offset_seconds(now), 5 * 3600 + 30 * 60);
 }
 
@@ -97,11 +99,11 @@ fn utc_offset_seconds_returns_correct_value_for_fixed_offset() {
 fn utc_offset_seconds_resolves_dst_for_named_timezone() {
     let handle = parse_zone("America/New_York").unwrap();
     // April 1 2026 — EDT is active (UTC-4)
-    let summer = Utc.with_ymd_and_hms(2026, 4, 1, 12, 0, 0).unwrap();
+    let summer = "2026-04-01T12:00:00Z".parse().unwrap();
     assert_eq!(handle.utc_offset_seconds(summer), -4 * 3600);
 
     // January 15 2026 — EST is active (UTC-5)
-    let winter = Utc.with_ymd_and_hms(2026, 1, 15, 12, 0, 0).unwrap();
+    let winter = "2026-01-15T12:00:00Z".parse().unwrap();
     assert_eq!(handle.utc_offset_seconds(winter), -5 * 3600);
 }
 
@@ -161,7 +163,7 @@ fn bitmap_all_ideal_when_zones_share_same_window() {
     let mut seed = support::fixture_session();
     seed.places = support::places(&["Europe/London"]);
     seed.nhours = Some(2);
-    seed.anchor_time = Some(NaiveTime::from_hms_opt(14, 0, 0).unwrap());
+    seed.anchor_time = Some(time(14, 0, 0, 0));
     support::set_hours(&mut seed, "Europe/London", "14:00-16:00");
 
     let model = build(seed).unwrap();
@@ -176,7 +178,7 @@ fn bitmap_single_zone_has_ideal_and_feasible() {
     let mut seed = support::fixture_session();
     seed.places = support::places(&["Europe/London"]);
     seed.nhours = Some(6);
-    seed.anchor_time = Some(NaiveTime::from_hms_opt(14, 0, 0).unwrap());
+    seed.anchor_time = Some(time(14, 0, 0, 0));
     support::set_hours(&mut seed, "Europe/London", "14:00-16:00");
     seed.shoulder_hours = 1;
 
@@ -198,7 +200,7 @@ fn bitmap_no_overlap_produces_least_bad() {
     let mut seed = support::fixture_session();
     seed.places = support::places(&["Europe/London", "America/New_York"]);
     seed.nhours = Some(6);
-    seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
+    seed.anchor_time = Some(time(12, 0, 0, 0));
     // At 12:00 UTC: London is BST (UTC+1) = 13:00 local, NY is EDT (UTC-4) = 08:00 local
     // Timeline spans 09:00-15:00 UTC
     // London 13:00-14:00 local = 12:00-13:00 UTC (in range, only London active)
@@ -224,7 +226,7 @@ fn bitmap_shoulder_creates_feasible_between_zones() {
     let mut seed = support::fixture_session();
     seed.places = support::places(&["Europe/London", "America/New_York"]);
     seed.nhours = Some(24);
-    seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
+    seed.anchor_time = Some(time(12, 0, 0, 0));
     // Default 09:00-17:00 windows with 1hr shoulder
     seed.shoulder_hours = 1;
 
@@ -242,7 +244,7 @@ fn bitmap_feasible_segments_exclude_ideal_minutes() {
     let mut seed = support::fixture_session();
     seed.places = support::places(&["Europe/London", "America/New_York"]);
     seed.nhours = Some(24);
-    seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
+    seed.anchor_time = Some(time(12, 0, 0, 0));
     seed.shoulder_hours = 1;
 
     let model = build(seed).unwrap();
@@ -396,9 +398,19 @@ fn nobody_is_available_at_the_weekend_unless_they_work_it() {
 #[test]
 fn pinned_start_uses_todays_utc_date() {
     let mut session = support::fixture_session();
-    session.anchor_time = NaiveTime::from_hms_opt(8, 15, 0);
+    session.anchor_time = Some(time(8, 15, 0, 0));
     assert_eq!(
         session.pinned_start(support::fixed_now()),
         Some(utc("2026-04-01T08:15:00Z"))
     );
+}
+
+#[test]
+fn the_widest_range_fits_at_the_last_supported_date() {
+    let session = SessionConfig {
+        nhours: Some(u16::MAX),
+        ..Default::default()
+    };
+    assert!(ComparisonModel::build(session.clone(), utc("8999-12-31T23:59:59Z")).is_ok());
+    assert!(ComparisonModel::build(session, utc("9000-01-01T00:00:00Z")).is_err());
 }

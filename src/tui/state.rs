@@ -7,7 +7,8 @@
 //! has moved to ([`pinned`](AppState::pinned)).
 
 use anyhow::{Result, anyhow, bail};
-use chrono::{DateTime, Days, Duration, Utc, Weekday};
+use jiff::civil::Weekday;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::Store;
 use crate::core::goto::parse_goto;
@@ -30,9 +31,9 @@ const SESSION_ONLY: &str = "Not saved: these places are for this session (press 
 pub struct AppState {
     pub session: SessionConfig,
     pub model: ComparisonModel,
-    pub now_utc: DateTime<Utc>,
+    pub now_utc: Timestamp,
     /// The time being looked at, or `None` to follow the live clock.
-    pub pinned: Option<DateTime<Utc>>,
+    pub pinned: Option<Timestamp>,
     /// Selected row, as an index into `display_order`.
     pub selected_zone: usize,
     pub show_help: bool,
@@ -48,7 +49,7 @@ pub struct AppState {
 
 impl AppState {
     /// Create the state for `model`, pinned if the session asks for a fixed time.
-    pub fn new(model: ComparisonModel, now_utc: DateTime<Utc>) -> Self {
+    pub fn new(model: ComparisonModel, now_utc: Timestamp) -> Self {
         let session = model.session().clone();
         let display_order = compute_display_order(&model.zones, session.sort_mode, model.instant);
         Self {
@@ -67,8 +68,8 @@ impl AppState {
     }
 
     /// Update the wall-clock time, rebuilding the model when a live minute passes.
-    pub fn refresh_now(&mut self, now_utc: DateTime<Utc>) -> Result<()> {
-        let same_minute = self.now_utc.timestamp() / 60 == now_utc.timestamp() / 60;
+    pub fn refresh_now(&mut self, now_utc: Timestamp) -> Result<()> {
+        let same_minute = self.now_utc.as_second() / 60 == now_utc.as_second() / 60;
         if same_minute {
             return Ok(());
         }
@@ -80,7 +81,7 @@ impl AppState {
     }
 
     /// The instant everything on screen describes.
-    pub fn instant(&self) -> DateTime<Utc> {
+    pub fn instant(&self) -> Timestamp {
         self.pinned.unwrap_or(self.now_utc)
     }
 
@@ -106,7 +107,7 @@ impl AppState {
     }
 
     /// Look at `pinned`, or return to the live clock.
-    fn look_at(&mut self, pinned: Option<DateTime<Utc>>) {
+    fn look_at(&mut self, pinned: Option<Timestamp>) {
         let previous = std::mem::replace(&mut self.pinned, pinned);
         self.status = None;
         if let Err(error) = self.rebuild() {
@@ -118,20 +119,23 @@ impl AppState {
     /// Move to the previous (`-1`) or next (`1`) whole step.
     pub fn step(&mut self, direction: i64) {
         let step = i64::from(self.session.step_minutes);
-        let minute = self.instant().timestamp().div_euclid(60);
+        let minute = self.instant().as_second().div_euclid(60);
         let target = if direction < 0 {
             (minute - 1).div_euclid(step) * step
         } else {
             (minute.div_euclid(step) + 1) * step
         };
-        if let Some(instant) = DateTime::from_timestamp(target * 60, 0) {
+        if let Ok(instant) = Timestamp::from_second(target * 60) {
             self.look_at(Some(instant));
         }
     }
 
     /// Move by whole hours.
     pub fn shift_hours(&mut self, hours: i64) {
-        if let Some(instant) = self.instant().checked_add_signed(Duration::hours(hours)) {
+        if let Ok(instant) = self
+            .instant()
+            .checked_add(SignedDuration::from_hours(hours))
+        {
             self.look_at(Some(instant));
         }
     }
@@ -139,16 +143,21 @@ impl AppState {
     /// Move to the same time of day at home on the next or previous day.
     pub fn shift_day(&mut self, forward: bool) {
         let instant = self.instant();
-        let local = self.model.home.local_time(instant).naive_local();
+        let local = self.model.home.local_time(instant);
         let (target, fallback) = if forward {
-            (local.checked_add_days(Days::new(1)), Duration::days(1))
+            (local.tomorrow(), 24)
         } else {
-            (local.checked_sub_days(Days::new(1)), Duration::days(-1))
+            (local.yesterday(), -24)
         };
         // The clocks may skip that time of day; a plain 24 hours is close enough.
         let target = target
+            .ok()
             .and_then(|local| self.model.home.instant_at(local))
-            .or_else(|| instant.checked_add_signed(fallback));
+            .or_else(|| {
+                instant
+                    .checked_add(SignedDuration::from_hours(fallback))
+                    .ok()
+            });
         if let Some(target) = target {
             self.look_at(Some(target));
         }

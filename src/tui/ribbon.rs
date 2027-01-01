@@ -72,8 +72,8 @@ where
 pub fn hour_ticks(
     total_minutes: i64,
     label_every: usize,
-    local_at: impl Fn(i64) -> (u32, u32),
-) -> Vec<(i64, u32)> {
+    local_at: impl Fn(i64) -> (i8, i8),
+) -> Vec<(i64, i8)> {
     (0..total_minutes)
         .step_by(15)
         .filter_map(|offset| match local_at(offset) {
@@ -159,10 +159,10 @@ mod tests {
     }
 
     /// Local clock for a range starting at `start` minutes past midnight.
-    fn clock(start: i64) -> impl Fn(i64) -> (u32, u32) {
+    fn clock(start: i64) -> impl Fn(i64) -> (i8, i8) {
         move |offset| {
             let minute = (start + offset).rem_euclid(1440) as u32;
-            (minute / 60, minute % 60)
+            ((minute / 60) as i8, (minute % 60) as i8)
         }
     }
 

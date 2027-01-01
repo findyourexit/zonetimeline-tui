@@ -11,8 +11,10 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
-use anyhow::Result;
-use chrono::{DateTime, Duration, DurationRound, NaiveTime, Utc};
+use anyhow::{Result, ensure};
+use jiff::civil::Time;
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +24,10 @@ use super::windows::{Availability, Schedule, Weekdays, WorkWindow};
 
 /// Default minutes moved by one press of left or right.
 pub const DEFAULT_STEP_MINUTES: u16 = 15;
+
+/// Instants that can be looked at: years 1 to 9000. Stops well short of what
+/// [`Timestamp`] can hold, so the longest visible range never overflows it.
+const SUPPORTED_SECONDS: std::ops::Range<i64> = -62_135_596_800..221_845_392_000;
 
 /// Controls the display order of timezone rows in the TUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -96,7 +102,7 @@ pub struct SessionConfig {
     /// Hours shown, centred on the current instant. `None` shows the home day.
     pub nhours: Option<u16>,
     /// UTC time of day to start at instead of the live clock.
-    pub anchor_time: Option<NaiveTime>,
+    pub anchor_time: Option<Time>,
     /// Optional plain-text output width override.
     pub width: Option<u16>,
     /// Print plain text instead of starting the TUI.
@@ -136,9 +142,11 @@ impl Default for SessionConfig {
 
 impl SessionConfig {
     /// The instant fixed by `--time` or `anchor_time`, on today's UTC date.
-    pub fn pinned_start(&self, now_utc: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        self.anchor_time
-            .map(|time| now_utc.date_naive().and_time(time).and_utc())
+    pub fn pinned_start(&self, now_utc: Timestamp) -> Option<Timestamp> {
+        let today = Offset::UTC.to_datetime(now_utc).date();
+        Offset::UTC
+            .to_timestamp(today.to_datetime(self.anchor_time?))
+            .ok()
     }
 }
 
@@ -156,7 +164,7 @@ pub struct ResolvedZone {
 
 impl ResolvedZone {
     /// How reachable this place is at `instant`.
-    pub fn availability(&self, instant: DateTime<Utc>, shoulder_minutes: u16) -> Availability {
+    pub fn availability(&self, instant: Timestamp, shoulder_minutes: u16) -> Availability {
         self.schedule
             .availability(self.handle.local_time(instant), shoulder_minutes)
     }
@@ -192,9 +200,9 @@ pub struct ClassifiedWindow {
     /// Quality tier of this window.
     pub tier: WindowTier,
     /// UTC start (inclusive).
-    pub start_utc: DateTime<Utc>,
+    pub start_utc: Timestamp,
     /// UTC end (exclusive).
-    pub end_utc: DateTime<Utc>,
+    pub end_utc: Timestamp,
     /// Duration in minutes.
     pub duration_minutes: i64,
     /// How many zones are reachable during this window.
@@ -211,7 +219,7 @@ pub struct ClassifiedWindow {
 pub struct ComparisonModel {
     session: SessionConfig,
     /// The instant being looked at.
-    pub instant: DateTime<Utc>,
+    pub instant: Timestamp,
     /// Zone of the home place.
     pub home: ZoneHandle,
     /// Name of the home place.
@@ -219,7 +227,7 @@ pub struct ComparisonModel {
     /// Resolved places in manual order.
     pub zones: Vec<ResolvedZone>,
     /// Start of the visible range.
-    pub start_utc: DateTime<Utc>,
+    pub start_utc: Timestamp,
     /// Length of the visible range. A home day is 23 or 25 hours when clocks change.
     pub total_minutes: i64,
     classified_windows: Vec<ClassifiedWindow>,
@@ -227,18 +235,22 @@ pub struct ComparisonModel {
 
 impl ComparisonModel {
     /// Build the model for `session` as seen at `instant`. Duplicate places are dropped.
-    pub fn build(mut session: SessionConfig, instant: DateTime<Utc>) -> Result<Self> {
+    pub fn build(mut session: SessionConfig, instant: Timestamp) -> Result<Self> {
+        ensure!(
+            SUPPORTED_SECONDS.contains(&instant.as_second()),
+            "That date is too far away"
+        );
         let zones = resolve_places(&mut session)?;
         let home_place = session.home.clone().unwrap_or_else(|| Place::new("local"));
         let home = parse_zone(&home_place.zone)?;
         let (start_utc, end_utc) = match session.nhours {
             None => home.day_containing(instant),
             Some(hours) => {
-                let start = top_of_hour(instant) - Duration::hours(i64::from(hours) / 2);
-                (start, start + Duration::hours(i64::from(hours)))
+                let start = top_of_hour(instant) - SignedDuration::from_hours(i64::from(hours) / 2);
+                (start, start + SignedDuration::from_hours(i64::from(hours)))
             }
         };
-        let total_minutes = (end_utc - start_utc).num_minutes();
+        let total_minutes = end_utc.duration_since(start_utc).as_mins();
         let bitmap = build_minute_bitmap(
             &zones,
             start_utc,
@@ -271,17 +283,18 @@ impl ComparisonModel {
     }
 
     /// Minutes from the start of the visible range to `instant`, if it is in range.
-    pub fn minute_of(&self, instant: DateTime<Utc>) -> Option<i64> {
-        let minute = (instant - self.start_utc).num_seconds().div_euclid(60);
+    pub fn minute_of(&self, instant: Timestamp) -> Option<i64> {
+        let minute = instant
+            .duration_since(self.start_utc)
+            .as_secs()
+            .div_euclid(60);
         (0..self.total_minutes).contains(&minute).then_some(minute)
     }
 }
 
 /// `instant` with minutes and below cleared.
-pub fn top_of_hour(instant: DateTime<Utc>) -> DateTime<Utc> {
-    instant
-        .duration_trunc(Duration::hours(1))
-        .unwrap_or(instant)
+pub fn top_of_hour(instant: Timestamp) -> Timestamp {
+    Timestamp::from_second(instant.as_second().div_euclid(3600) * 3600).unwrap_or(instant)
 }
 
 /// Resolve the session's places, dropping duplicates from it in place.
@@ -312,7 +325,7 @@ fn resolve_places(session: &mut SessionConfig) -> Result<Vec<ResolvedZone>> {
 /// ribbon/overlap strip so their availability tiers can never drift apart.
 pub fn reach_counts(
     zones: &[ResolvedZone],
-    instant: DateTime<Utc>,
+    instant: Timestamp,
     shoulder_minutes: u16,
 ) -> (usize, usize) {
     let mut in_count = 0usize;
@@ -359,13 +372,13 @@ pub fn classify_reach(in_count: usize, reach_count: usize, total: usize) -> Minu
 /// - `None`:       `reach_count == 0`
 fn build_minute_bitmap(
     zones: &[ResolvedZone],
-    start_utc: DateTime<Utc>,
+    start_utc: Timestamp,
     total_minutes: i64,
     shoulder_minutes: u16,
 ) -> Vec<MinuteClass> {
     (0..total_minutes)
         .map(|minute| {
-            let instant = start_utc + Duration::minutes(minute);
+            let instant = start_utc + SignedDuration::from_mins(minute);
             let (in_count, reach_count) = reach_counts(zones, instant, shoulder_minutes);
             classify_reach(in_count, reach_count, zones.len())
         })
@@ -382,8 +395,8 @@ fn build_minute_bitmap(
 ///    longest duration) and return it as a `LeastBad` window.
 fn extract_classified_windows(
     bitmap: &[MinuteClass],
-    start_utc: DateTime<Utc>,
-    anchor: DateTime<Utc>,
+    start_utc: Timestamp,
+    anchor: Timestamp,
     total_zones: usize,
 ) -> Vec<ClassifiedWindow> {
     let mut ideal_windows = Vec::new();
@@ -396,8 +409,8 @@ fn extract_classified_windows(
             (None, MinuteClass::Ideal) => seg_start = Some(i),
             (Some(_), MinuteClass::Ideal) => {}
             (Some(s), _) => {
-                let seg_start_utc = start_utc + Duration::minutes(s as i64);
-                let seg_end_utc = start_utc + Duration::minutes(i as i64);
+                let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
+                let seg_end_utc = start_utc + SignedDuration::from_mins(i as i64);
                 ideal_windows.push(ClassifiedWindow {
                     tier: WindowTier::Ideal,
                     start_utc: seg_start_utc,
@@ -413,8 +426,8 @@ fn extract_classified_windows(
     }
     // Handle a run that extends to the end of the bitmap
     if let Some(s) = seg_start {
-        let seg_start_utc = start_utc + Duration::minutes(s as i64);
-        let seg_end_utc = start_utc + Duration::minutes(bitmap.len() as i64);
+        let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
+        let seg_end_utc = start_utc + SignedDuration::from_mins(bitmap.len() as i64);
         ideal_windows.push(ClassifiedWindow {
             tier: WindowTier::Ideal,
             start_utc: seg_start_utc,
@@ -432,8 +445,8 @@ fn extract_classified_windows(
             (None, MinuteClass::Feasible) => seg_start = Some(i),
             (Some(_), MinuteClass::Feasible) => {}
             (Some(s), _) => {
-                let seg_start_utc = start_utc + Duration::minutes(s as i64);
-                let seg_end_utc = start_utc + Duration::minutes(i as i64);
+                let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
+                let seg_end_utc = start_utc + SignedDuration::from_mins(i as i64);
                 feasible_windows.push(ClassifiedWindow {
                     tier: WindowTier::Feasible,
                     start_utc: seg_start_utc,
@@ -448,8 +461,8 @@ fn extract_classified_windows(
         }
     }
     if let Some(s) = seg_start {
-        let seg_start_utc = start_utc + Duration::minutes(s as i64);
-        let seg_end_utc = start_utc + Duration::minutes(bitmap.len() as i64);
+        let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
+        let seg_end_utc = start_utc + SignedDuration::from_mins(bitmap.len() as i64);
         feasible_windows.push(ClassifiedWindow {
             tier: WindowTier::Feasible,
             start_utc: seg_start_utc,
@@ -462,8 +475,8 @@ fn extract_classified_windows(
 
     // --- Ranking: longest duration first, then closest midpoint to anchor, then earliest ---
     let sort_key = |w: &ClassifiedWindow| {
-        let midpoint = w.start_utc + Duration::minutes(w.duration_minutes / 2);
-        let distance = midpoint.signed_duration_since(anchor).num_minutes().abs();
+        let midpoint = w.start_utc + SignedDuration::from_mins(w.duration_minutes / 2);
+        let distance = midpoint.duration_since(anchor).as_mins().abs();
         (Reverse(w.duration_minutes), distance, w.start_utc)
     };
     ideal_windows.sort_by_key(|w| sort_key(w));
@@ -515,8 +528,8 @@ fn extract_classified_windows(
     }
 
     if let Some((s, e, c)) = best_seg {
-        let seg_start_utc = start_utc + Duration::minutes(s as i64);
-        let seg_end_utc = start_utc + Duration::minutes(e as i64);
+        let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
+        let seg_end_utc = start_utc + SignedDuration::from_mins(e as i64);
         return vec![ClassifiedWindow {
             tier: WindowTier::LeastBad,
             start_utc: seg_start_utc,
@@ -537,7 +550,7 @@ fn extract_classified_windows(
 pub fn compute_display_order(
     zones: &[ResolvedZone],
     sort_mode: SortMode,
-    now_utc: DateTime<Utc>,
+    now_utc: Timestamp,
 ) -> Vec<usize> {
     let mut indices: Vec<usize> = (0..zones.len()).collect();
     match sort_mode {
