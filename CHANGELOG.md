@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-01
+
 ### Added
 
 - **What's new, after an update.** The first time a version with new features opens, `ztl` says so, and <kbd>?</kbd> starts with a link to what has changed. It doesn't use the network to do this.
