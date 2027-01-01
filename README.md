@@ -86,7 +86,13 @@ ztl list
 | *(none)*          | Launch the interactive TUI              |
 | `PLACE...`        | Show only these places for this session |
 | `--map`           | Launch the TUI with the map alone       |
+| `--theme NAME`    | Use a theme for this session            |
 | `--plain`         | Render a text timeline and exit         |
+| `--line`          | Print every time on one line and exit   |
+| `--tmux`          | The same, with tmux colour codes        |
+| `--watch`         | The same, updating every minute         |
+| `--json`          | Print times and best times as JSON      |
+| `--once`          | Print the main screen and exit          |
 | `--no-mouse`      | Leave the mouse to the terminal         |
 | `--reset`         | Restore the default places and settings |
 | `list`            | Print supported timezone names and exit |
@@ -155,6 +161,16 @@ Columns drop out in order of importance as the window narrows. Below 76 columns 
 
 Colours adapt to your terminal: 24-bit, then 16 colours, then none. Without 24-bit colour, bars show working hours in green, amber and grey or in shades. Nothing relies on colour alone.
 
+### Themes
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/themes.gif" alt="Switching through the seven themes, from midnight to catppuccin" width="800" />
+</p>
+
+Press <kbd>T</kbd> to switch themes: `midnight`, `light`, `colorblind`, `nord`, `gruvbox`, `dracula` and `catppuccin`. Your choice is saved. `--theme nord` uses one for a single session.
+
+`midnight` is the default and keeps your terminal's own background, which should be dark. The others paint the whole window. Choose `light` for a light terminal, or `colorblind` if red and green look alike to you. Themes need 24-bit colour.
+
 ### Adding a Place
 
 Press <kbd>a</kbd> and type a city, country, state or time zone. About 12,000 cities are built in, so search works offline. Accents don't matter (`sao paulo`), other names work (`napoli`, `bombay`, `nyc`), and extra words narrow it down (`portland maine`). Type `Mum=naples` to use a name of your own.
@@ -186,6 +202,7 @@ The list covers cities of 50,000 people or more, plus capitals. For anywhere sma
 | <kbd>0</kbd>                                                    | Reset both zooms            |
 | <kbd>t</kbd>                                                    | 12-hour or 24-hour clock    |
 | <kbd>L</kbd>                                                    | Map labels: time or zone    |
+| <kbd>T</kbd>                                                    | Next theme                  |
 | <kbd>N</kbd>                                                    | Night shading on the map    |
 | <kbd>O</kbd>                                                    | Show or hide overlap row    |
 | <kbd>a</kbd>                                                    | Add a city or time zone     |
@@ -200,6 +217,94 @@ The list covers cities of 50,000 people or more, plus capitals. For anywhere sma
 
 In a dialog, <kbd>Enter</kbd> accepts and <kbd>Esc</kbd> cancels. When editing working hours, <kbd>Tab</kbd> switches between start and end, and <kbd>1</kbd> to <kbd>7</kbd> turn days on and off. In a short window, <kbd>Space</kbd> turns the pages of the help.
 
+## Scripts and Status Bars
+
+These print and exit, and none of them needs a terminal. Colour is used only on a terminal.
+
+### One Line
+
+```console
+$ ztl --line "New York" London Tokyo
+NYC 08:30  LON 13:30  TYO 21:30
+```
+
+Names are shortened to a usual code, initials or their first letters. Names of up to four characters stay as they are, so `"Mum=Naples"` shows as `Mum`. The day appears where it is not the same day as at home. In colour, places outside their working hours are faint.
+
+`--watch` keeps the line up to date until you press <kbd>Ctrl</kbd> + <kbd>C</kbd>. When piped, it prints a new line each minute.
+
+For tmux, add this to `~/.tmux.conf`:
+
+```tmux
+set -g status-style bg=default
+set -g status-right-length 120
+set -g status-right '#(ztl --tmux)'
+```
+
+### JSON
+
+```bash
+# Who is at work now?
+ztl --json | jq -r '.places[] | select(.status == "core") | .name'
+
+# The best time to meet that is still to come today
+ztl --json | jq '.time as $now | [.best_times[] | select(.start > $now)][0]'
+```
+
+```json
+{
+  "format": 1,
+  "time": "2026-04-01T12:30:00Z",
+  "home": {
+    "name": "London",
+    "zone": "Europe/London",
+    "local_time": "2026-04-01T13:30:00+01:00",
+    "utc_offset_minutes": 60
+  },
+  "places": [
+    {
+      "name": "New York",
+      "zone": "America/New_York",
+      "abbreviation": "EDT",
+      "local_time": "2026-04-01T08:30:00-04:00",
+      "utc_offset_minutes": -240,
+      "minutes_from_home": -300,
+      "status": "shoulder",
+      "working_hours": "09:00-17:00",
+      "working_days": "Mon-Fri",
+      "daylight": true,
+      "location": [40.71, -74.01],
+      "next_clock_change": {
+        "time": "2026-11-01T06:00:00Z",
+        "utc_offset_minutes": -300
+      }
+    }
+  ],
+  "range": {
+    "start": "2026-03-31T23:00:00Z",
+    "end": "2026-04-01T23:00:00Z"
+  },
+  "best_times": [
+    {
+      "start": "2026-04-01T13:00:00Z",
+      "end": "2026-04-01T21:00:00Z",
+      "minutes": 480,
+      "quality": "ideal",
+      "places": 1,
+      "of": 1
+    }
+  ]
+}
+```
+
+- `places` are in the order the table shows them. `status` is `core`, `shoulder` or `off`.
+- `best_times` has the best first, within `range`: the whole day at home, or what `--nhours` sets. `quality` is `ideal`, `feasible` or `fallback`. `places` is how many it suits, out of `of`.
+- `zone`, `abbreviation`, `location` and `next_clock_change` are `null` where there is none to give, as for `UTC+5:30`.
+- New fields may appear. `format` changes if anything else does.
+
+### The Whole Screen
+
+`ztl --once` prints the main screen as it is now. It fills the terminal, or 120 columns by 40 rows when piped. `--size 100x30` sets a size of your own, and `--map` prints the map alone.
+
 ## Configuration
 
 The primary config path is `<platform-config-dir>/zonetimeline-tui/config.toml`. A legacy fallback at `<platform-config-dir>/zonetimeline/config` is also supported.
@@ -209,7 +314,7 @@ Config discovery is asymmetric by design:
 - Reads check the new config first, then fall back to the legacy path.
 - Writes always target the new config unless `--config PATH` is specified.
 - `--config PATH` acts as both the load override and the save target.
-- Changes to your places, home, sort order, default working hours, clock, map labels, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
+- Changes to your places, home, sort order, default working hours, clock, theme, map labels, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
 - Places given on the command line are for that session. Press <kbd>s</kbd> to keep them.
 - If the file has an error, the TUI opens with the defaults and never overwrites it.
 - `--reset` restores the defaults and keeps the old file as `config.toml.bak`.
@@ -237,6 +342,7 @@ map_labels = "time"
 night_shade = 100
 overlap_row = true
 mouse = true
+theme = "midnight"
 
 [overlap]
 default_window = "09:00-17:00"
@@ -262,7 +368,7 @@ days = "Sun-Thu"
 - **Hours** are `HH:MM-HH:MM` in local time and may cross midnight. An overnight shift belongs to the day it starts, so `22:00-06:00` on `Mon-Fri` runs into Saturday morning.
 - **Presets**: <kbd>w</kbd> switches `default_window` to the next of `hours_presets`. Places with their own `hours` keep them.
 - **Days** are a range (`Mon-Fri`, `Sun-Thu`), a list (`Mon,Wed`), `daily` or `none`.
-- **Colours**: `bar_color` is `city` or `status`, and `land_color` is `neutral` or `closest`.
+- **Colours**: `bar_color` is `city` or `status`, and `land_color` is `neutral` or `closest`. `theme` is one of those under [Themes](#themes).
 - **Display**: `clock` is `24h` or `12h` (`--plain` always uses 24 hours), `map_labels` is `time` or `zone`, and `night_shade` is a percentage from 0 to 100.
 - Other `[general]` fields are `nhours`, `anchor_time` (`HH:MM` in UTC), `width` (plain-text output only) and `plain`. `sort_mode` is one of `utc_offset_asc`, `utc_offset_desc`, `label_asc`, `label_desc` or `manual`.
 
@@ -288,6 +394,7 @@ vhs tapes/demo.tape      # hero            -> assets/demo.gif
 vhs tapes/timeline.tape  # main screen     -> assets/timeline.gif
 vhs tapes/map.tape       # world map       -> assets/map.gif
 vhs tapes/manage.tape    # zone management -> assets/manage.gif
+vhs tapes/themes.tape    # themes          -> assets/themes.gif
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for more details.

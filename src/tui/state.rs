@@ -50,6 +50,8 @@ pub struct AppState {
     pub help_page: usize,
     /// Show the clock changes ahead.
     pub show_clock_changes: bool,
+    /// Show the line of keys at the bottom.
+    pub show_keys: bool,
     pub status: Option<String>,
     pub modal: Option<Modal>,
     /// Row order on screen, as indices into `model.zones`.
@@ -83,6 +85,7 @@ impl AppState {
             show_help: false,
             help_page: 0,
             show_clock_changes: false,
+            show_keys: true,
             timeline_hours: None,
             map_zoom: 0,
             map_center: None,
@@ -156,6 +159,14 @@ impl AppState {
         self.session.clock = clock;
         self.status = None;
         self.keep_setting(|file| file.general.clock = Some(clock));
+    }
+
+    /// Switch to the next theme.
+    pub fn cycle_theme(&mut self) {
+        let theme = self.session.theme.next();
+        self.session.theme = theme;
+        self.status = Some(format!("Theme: {}", theme.label()));
+        self.keep_setting(|file| file.general.theme = Some(theme));
     }
 
     /// Switch map labels between the local time and the time zone.

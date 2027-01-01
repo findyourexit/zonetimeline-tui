@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use jiff::civil::Time;
 
+use crate::core::model::ThemeName;
+
 /// Top-level CLI arguments for `ztl`.
 #[derive(Debug, Parser)]
 #[command(name = "ztl", about = "zone time line", version)]
@@ -41,11 +43,39 @@ pub struct Cli {
     pub width: Option<u16>,
 
     /// Render plain text to stdout instead of launching the TUI.
-    #[arg(long)]
+    #[arg(long, group = "output")]
     pub plain: bool,
 
+    /// Print every place and the best meeting times as JSON and exit.
+    #[arg(long, group = "output")]
+    pub json: bool,
+
+    /// Print the time in every place on one line and exit, for a status bar.
+    #[arg(long, group = "output")]
+    pub line: bool,
+
+    /// Like `--line`, with tmux colour codes.
+    #[arg(long, group = "output")]
+    pub tmux: bool,
+
+    /// Like `--line`, updating every minute until interrupted.
+    #[arg(long, group = "output", conflicts_with = "time")]
+    pub watch: bool,
+
+    /// Print the main screen once and exit.
+    #[arg(long, group = "output")]
+    pub once: bool,
+
+    /// Size of `--once` in columns and rows, such as `120x40` (defaults to the terminal's).
+    #[arg(long, value_name = "WxH", requires = "once", value_parser = parse_size)]
+    pub size: Option<(u16, u16)>,
+
+    /// Colours of the TUI, for this session.
+    #[arg(long, value_name = "NAME")]
+    pub theme: Option<ThemeName>,
+
     /// Launch directly into the interactive world map view.
-    #[arg(long, conflicts_with = "plain")]
+    #[arg(long, conflicts_with_all = ["plain", "json", "line", "tmux", "watch"])]
     pub map: bool,
 
     /// Leave the mouse to the terminal, for selecting text.
@@ -60,12 +90,39 @@ pub struct Cli {
     pub shoulder_hours: Option<u16>,
 
     /// Reset saved places and settings to the defaults, keeping a backup.
-    #[arg(long, conflicts_with_all = ["places", "time", "nhours", "zone", "zones", "width", "plain", "map", "no_mouse", "shoulder_hours"])]
+    #[arg(long, conflicts_with_all = ["places", "time", "nhours", "zone", "zones", "width", "output", "size", "theme", "map", "no_mouse", "shoulder_hours"])]
     pub reset: bool,
 
     /// Optional subcommand (e.g. `list`).
     #[command(subcommand)]
     pub command: Option<Command>,
+}
+
+/// Something to print instead of starting the TUI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Plain,
+    Json,
+    Line,
+    Tmux,
+    Watch,
+    Once,
+}
+
+impl Cli {
+    /// What to print, if anything was asked for.
+    pub fn output(&self) -> Option<Output> {
+        [
+            (self.plain, Output::Plain),
+            (self.json, Output::Json),
+            (self.line, Output::Line),
+            (self.tmux, Output::Tmux),
+            (self.watch, Output::Watch),
+            (self.once, Output::Once),
+        ]
+        .into_iter()
+        .find_map(|(asked, output)| asked.then_some(output))
+    }
 }
 
 /// Available subcommands.
@@ -80,6 +137,16 @@ fn parse_hhmm(input: &str) -> Result<Time, String> {
     Time::strptime("%H:%M", input)
         .or_else(|_| Time::strptime("%H", input))
         .map_err(|_| format!("{input} is not valid time HH[:MM]"))
+}
+
+/// Parse a size such as `120x40`.
+fn parse_size(input: &str) -> Result<(u16, u16), String> {
+    const RANGE: std::ops::RangeInclusive<u16> = 1..=1000;
+    input
+        .split_once(['x', 'X'])
+        .and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)))
+        .filter(|(width, height)| RANGE.contains(width) && RANGE.contains(height))
+        .ok_or_else(|| format!("{input} is not a size such as 120x40, up to 1000x1000"))
 }
 
 #[cfg(test)]

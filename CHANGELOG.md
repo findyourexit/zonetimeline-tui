@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Themes.** <kbd>T</kbd> switches between `midnight`, `light`, `colorblind`, `nord`, `gruvbox`, `dracula` and `catppuccin`, and saves your choice. `--theme NAME` uses one for a single session. They need 24-bit colour.
+- **One line for status bars.** `--line` prints `NYC 08:30  LON 13:30  TYO 21:30`, `--tmux` adds tmux colours, and `--watch` keeps the line up to date.
+- **JSON.** `--json` prints every place and the best times to meet, for scripts.
+- `--once` prints the main screen and exits, at the size of the terminal or `--size 120x40`.
+
+### Fixed
+
+- `ztl --plain` no longer fails when what reads it stops early, as `head` does.
+
 ## [0.8.0] - 2027-01-01
 
 ### Added

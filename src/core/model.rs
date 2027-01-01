@@ -12,6 +12,7 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use anyhow::{Result, ensure};
+use clap::ValueEnum;
 use jiff::civil::Time;
 use jiff::tz::Offset;
 use jiff::{SignedDuration, Timestamp};
@@ -186,6 +187,52 @@ pub enum MapLabels {
     Zone,
 }
 
+/// A set of colours for the TUI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+#[value(rename_all = "lowercase")]
+pub enum ThemeName {
+    #[default]
+    Midnight,
+    Light,
+    Colorblind,
+    Nord,
+    Gruvbox,
+    Dracula,
+    Catppuccin,
+}
+
+impl ThemeName {
+    /// Every theme, in the order they are switched through.
+    pub const ALL: [Self; 7] = [
+        Self::Midnight,
+        Self::Light,
+        Self::Colorblind,
+        Self::Nord,
+        Self::Gruvbox,
+        Self::Dracula,
+        Self::Catppuccin,
+    ];
+
+    /// The theme after this one.
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+
+    /// The name shown to the user.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Midnight => "Midnight",
+            Self::Light => "Light",
+            Self::Colorblind => "Colour-blind-safe",
+            Self::Nord => "Nord",
+            Self::Gruvbox => "Gruvbox",
+            Self::Dracula => "Dracula",
+            Self::Catppuccin => "Catppuccin",
+        }
+    }
+}
+
 /// Night shading at full strength, in percent.
 pub const FULL_NIGHT_SHADE: u8 = 100;
 
@@ -233,6 +280,8 @@ pub struct SessionConfig {
     pub overlap_row: bool,
     /// Respond to the mouse.
     pub mouse: bool,
+    /// Colours of the TUI.
+    pub theme: ThemeName,
 }
 
 impl Default for SessionConfig {
@@ -258,6 +307,7 @@ impl Default for SessionConfig {
             night_shade: FULL_NIGHT_SHADE,
             overlap_row: true,
             mouse: true,
+            theme: ThemeName::default(),
         }
     }
 }

@@ -353,7 +353,7 @@ fn draw_places(
         }
         let small = match palette.capability() {
             _ if faded => palette.style(Role::Muted),
-            Capability::Truecolor => Style::new().fg(Color::Rgb(0xb8, 0xc0, 0xd4)),
+            Capability::Truecolor => Style::new().fg(rgb(palette.theme().detail)),
             Capability::Ansi16 | Capability::Monochrome => Style::new(),
         };
         for (y, (line, style)) in (spot.y..).zip(lines.iter().zip([name, small])) {

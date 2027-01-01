@@ -44,6 +44,15 @@ impl Availability {
             Self::Off => 2,
         }
     }
+
+    /// The word for it: `core`, `shoulder` or `off`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Core => "core",
+            Self::Shoulder => "shoulder",
+            Self::Off => "off",
+        }
+    }
 }
 
 /// A daily work window defined by start and end minutes-of-day.

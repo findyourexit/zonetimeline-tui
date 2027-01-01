@@ -27,7 +27,7 @@ use crate::cli::Cli;
 use crate::config_edit;
 use crate::core::model::{
     BarColor, ClockFormat, DEFAULT_STEP_MINUTES, FULL_NIGHT_SHADE, LandColor, MapLabels,
-    SessionConfig, SortMode, ViewMode,
+    SessionConfig, SortMode, ThemeName, ViewMode,
 };
 use crate::core::place::{COLORS, Place};
 use crate::core::timezones::parse_zone;
@@ -160,6 +160,8 @@ pub struct GeneralConfig {
     pub overlap_row: Option<bool>,
     /// Whether the TUI responds to the mouse.
     pub mouse: Option<bool>,
+    /// Colours of the TUI, by name (`midnight`, `light` and so on).
+    pub theme: Option<ThemeName>,
 }
 
 /// `[overlap]` section -- working hours for places without their own.
@@ -542,5 +544,6 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
         night_shade: general.night_shade.unwrap_or(FULL_NIGHT_SHADE),
         overlap_row: general.overlap_row.unwrap_or(true),
         mouse: !cli.no_mouse && general.mouse.unwrap_or(true),
+        theme: cli.theme.or(general.theme).unwrap_or_default(),
     })
 }
