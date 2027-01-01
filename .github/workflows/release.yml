@@ -140,6 +140,22 @@ jobs:
             artifacts/ztl-*
             artifacts/checksums.txt
 
+  # Kept apart from the release, so a failure here can't hold up Homebrew.
+  post-release:
+    name: Open Post-Release Pull Request
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Download All Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
       # The default branch is protected, so post-release changes must travel
       # through a pull request instead of being pushed directly to main.
 
@@ -148,7 +164,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           BRANCH="release/v${VERSION}-post-release"
-          git checkout -B "${BRANCH}" main
+          git checkout -B "${BRANCH}" origin/main
           echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
 
       - name: Set up VHS
