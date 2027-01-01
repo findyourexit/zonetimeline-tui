@@ -14,3 +14,4 @@ pub mod locations;
 pub mod projection;
 pub mod solar;
 pub mod zone_coords;
+pub mod zone_grid;

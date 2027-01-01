@@ -117,6 +117,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -131,3 +133,14 @@ jobs:
         run: |
           git diff --exit-code -- src/tui/map/coastline.rs src/tui/map/zone_coords.rs \
             || { echo "::error::Vendored map data is stale. Run 'cargo xtask gen-map-data' and commit the result."; exit 1; }
+
+      # The border data is a large download, so only check it when it can have changed.
+      - name: Regenerate the time zone grid
+        run: |
+          if git diff --quiet HEAD^ HEAD -- xtask src/tui/map/zone_grid.rs src/tui/map/zone_grid.bin; then
+            echo "Nothing that affects the grid has changed."
+            exit 0
+          fi
+          cargo xtask gen-zone-grid
+          git diff --exit-code --stat -- src/tui/map/zone_grid.bin \
+            || { echo "::error::The time zone grid is stale. Run 'cargo xtask gen-zone-grid' and commit the result."; exit 1; }
