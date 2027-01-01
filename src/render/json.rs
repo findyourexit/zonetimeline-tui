@@ -1,6 +1,6 @@
 //! Every place and the best meeting times as JSON, for other programs.
 //!
-//! The README documents the format. Adding fields is fine; anything else needs a new
+//! `docs/scripts.md` documents the format. Adding fields is fine; anything else needs a new
 //! [`FORMAT`].
 
 use jiff::Timestamp;

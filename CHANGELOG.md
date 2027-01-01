@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **A documentation website.** The full guide is now at [tomlarcher.com/zonetimeline-tui](https://tomlarcher.com/zonetimeline-tui/), and the README covers the essentials.
+
 ## [0.12.0] - 2027-01-01
 
 Getting ready for 1.0. The README now says what will stay the same from then on.

@@ -699,9 +699,9 @@ fn settings_nobody_knows_are_listed_and_kept() {
 }
 
 #[test]
-fn the_example_in_the_readme_loads_without_unknown_settings() {
-    let readme = fs::read_to_string("README.md").unwrap();
-    let (_, example) = readme.split_once("```toml").unwrap();
+fn the_example_in_the_docs_loads_without_unknown_settings() {
+    let page = fs::read_to_string("docs/reference/configuration.md").unwrap();
+    let (_, example) = page.split_once("```toml").unwrap();
     let (example, _) = example.split_once("```").unwrap();
     assert!(example.contains("[[places]]"));
     assert_eq!(unknown(example), Vec::<String>::new());

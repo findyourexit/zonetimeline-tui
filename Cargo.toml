@@ -8,6 +8,7 @@ authors = ["Tom Larcher <tom.larcher@gmail.com>"]
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/findyourexit/zonetimeline-tui"
+documentation = "https://tomlarcher.com/zonetimeline-tui/"
 keywords = ["timezone", "tui", "terminal", "cli", "ratatui"]
 categories = ["command-line-utilities", "date-and-time"]
 exclude = [
@@ -18,7 +19,7 @@ exclude = [
     "/CODE_OF_CONDUCT.md",
     "/CONTRIBUTING.md",
     "/SECURITY.md",
-    # The README links to these on GitHub, and crates.io takes 10 MB at most.
+    # The README and the website link to these on GitHub, and crates.io takes 10 MB at most.
     "/assets",
     "/clippy.toml",
     "/deny.toml",
@@ -26,6 +27,7 @@ exclude = [
     "/rustfmt.toml",
     "/tapes",
     "/xtask",
+    "/zensical.toml",
 ]
 
 [workspace]

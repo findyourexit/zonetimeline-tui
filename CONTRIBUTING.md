@@ -29,6 +29,7 @@ CI runs these checks on every pull request, plus tests on Rust 1.88, the size of
 - Add tests for new functionality where practical.
 - Make sure existing tests still pass.
 - Follow the existing code style (`cargo fmt` enforces formatting).
+- Update the page in [`docs/`](docs) when you change what users see. [Development](docs/development.md) explains how to preview the website and record the demos.
 
 ## Reporting Issues
 
