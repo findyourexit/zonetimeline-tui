@@ -10,6 +10,12 @@
   "semanticCommits": "enabled",
   "commitMessageLowerCase": "auto",
   "commitMessagePrefix": "chore(deps):",
+  "pip-compile": {
+    "managerFilePatterns": ["/(^|/)requirements-docs\\.txt$/"]
+  },
+  "pip_requirements": {
+    "enabled": false
+  },
   "packageRules": [
     {
       "description": "Group and automerge Rust minor/patch updates",

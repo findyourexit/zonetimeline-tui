@@ -215,7 +215,7 @@ fn tmux_gets_its_own_colour_codes_and_no_stray_ones() {
     assert!(color.is_some_and(|color| color.len() == 6), "{text}");
 }
 
-/// The README documents this. Changing anything but adding to it needs a new `format`.
+/// `docs/scripts.md` documents this. Changing anything but adding to it needs a new `format`.
 #[test]
 fn json_has_the_documented_shape() {
     let mut session = support::session_with(&[]);

@@ -1,0 +1,113 @@
+[project]
+site_name = "Zone Timeline"
+site_url = "https://tomlarcher.com/zonetimeline-tui/"
+site_description = "A world clock for the terminal that finds the best times to meet"
+repo_url = "https://github.com/findyourexit/zonetimeline-tui"
+repo_name = "findyourexit/zonetimeline-tui"
+edit_uri = "edit/main/docs/"
+
+copyright = "Copyright &copy; 2026-2027 Tom Larcher"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting Started" = "getting-started.md" },
+  { "Guide" = [
+    { "The Main Screen" = "guide/main-screen.md" },
+    { "The Map" = "guide/map.md" },
+    { "Places" = "guide/places.md" },
+    { "Alerts" = "guide/alerts.md" },
+    { "The Ambient View" = "guide/ambient.md" },
+    { "Weather and Going Online" = "guide/online.md" },
+    { "Themes" = "guide/themes.md" },
+  ]},
+  { "Scripts and Status Bars" = "scripts.md" },
+  { "Reference" = [
+    { "Keys" = "reference/keys.md" },
+    { "Commands" = "reference/commands.md" },
+    { "Configuration" = "reference/configuration.md" },
+    { "What Stays the Same" = "reference/stability.md" },
+  ]},
+  { "Project" = [
+    { "Development" = "development.md" },
+    { "Credits" = "credits.md" },
+  ]},
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.edit",
+  "content.action.view",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "search.suggest",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/findyourexit/zonetimeline-tui"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/rust"
+link = "https://crates.io/crates/zonetimeline-tui"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.caret = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true

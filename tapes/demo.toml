@@ -1,7 +1,7 @@
 # Demo config used by the VHS tapes (tapes/demo.tape, tapes/timeline.tape, and tapes/map.tape).
 #
 # It isolates the recordings from whatever zone list you keep in your real
-# config dir and pins the zones shown in the README GIFs. Home is
+# config dir and pins the zones shown in the GIFs. Home is
 # UTC so the hour axis does not depend on the machine doing the recording.
 
 version = 2
