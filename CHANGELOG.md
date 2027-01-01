@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The map goes round.** Drag it, or press <kbd>Ctrl</kbd> or <kbd>Alt</kbd> with the left and right arrows, at any zoom. It has no edge to stop at. Before, it only moved when zoomed in.
+
+### Changed
+
+- **The selected place is always in the middle of the map.** The map eases over to it, the short way round, however you select it. In tall windows this replaces keeping home in view.
+- Opening the ambient view turns the map on from where it was, instead of jumping to Greenwich first.
+
 ### Fixed
 
 - Titles of pop-up boxes, such as working hours, alerts and add place, are easy to read again. In 0.14.0 they had the faint colour of the border.

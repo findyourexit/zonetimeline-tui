@@ -34,7 +34,7 @@ Press <kbd>?</kbd> in `ztl` for this list.
 |-----------------------------------------------------------------|-----------------------------|
 | <kbd>m</kbd>                                                    | Map and table, map, table   |
 | <kbd>-</kbd> / <kbd>+</kbd>                                     | Zoom out (whole world) / in |
-| <kbd>Ctrl</kbd> or <kbd>Alt</kbd> + arrows                      | Move a zoomed map           |
+| <kbd>Ctrl</kbd> or <kbd>Alt</kbd> + arrows                      | Move the map                |
 | <kbd>0</kbd>                                                    | Reset both zooms            |
 | <kbd>L</kbd>                                                    | Map labels: time or zone    |
 | <kbd>N</kbd>                                                    | Night shading on the map    |
