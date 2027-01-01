@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Added
 
 - **Home.** The timeline now covers the whole day at home, in home time. Home is this computer's time zone until you press <kbd>*</kbd> on a place to choose another.
