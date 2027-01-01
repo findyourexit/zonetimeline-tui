@@ -25,13 +25,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::Cli;
 use crate::config_edit;
+use crate::core::alerts::Alert;
 use crate::core::model::{
-    BarColor, ClockFormat, DEFAULT_STEP_MINUTES, FULL_NIGHT_SHADE, LandColor, MapLabels,
-    SessionConfig, SortMode, ThemeName, ViewMode,
+    AmbientMap, BarColor, ClockFormat, DEFAULT_STEP_MINUTES, FULL_NIGHT_SHADE, LandColor,
+    MapLabels, SessionConfig, SortMode, ThemeName, ViewMode,
 };
 use crate::core::place::{COLORS, Place};
 use crate::core::timezones::parse_zone;
-use crate::core::windows::{DEFAULT_PRESETS, Weekdays, WorkWindow};
+use crate::core::windows::{Weekdays, WorkHours, default_presets};
 
 /// Format version written to the config file.
 pub const CONFIG_VERSION: u32 = 2;
@@ -109,6 +110,9 @@ pub struct FileConfig {
     pub general: GeneralConfig,
     /// `[overlap]` table.
     pub overlap: OverlapConfig,
+    /// `[alerts]` table.
+    #[serde(skip_serializing_if = "AlertsConfig::is_default")]
+    pub alerts: AlertsConfig,
     /// `[home]` table: the place times are compared against.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub home: Option<Place>,
@@ -122,6 +126,7 @@ impl Default for FileConfig {
             version: CONFIG_VERSION,
             general: GeneralConfig::default(),
             overlap: OverlapConfig::default(),
+            alerts: AlertsConfig::default(),
             home: None,
             places: Vec::new(),
         }
@@ -162,6 +167,10 @@ pub struct GeneralConfig {
     pub mouse: Option<bool>,
     /// Colours of the TUI, by name (`midnight`, `light` and so on).
     pub theme: Option<ThemeName>,
+    /// What the map does in the ambient view (`drift`, `still` or `follow`).
+    pub ambient_map: Option<AmbientMap>,
+    /// Time of day (`HH:MM`) that `follow` keeps in the middle of the map.
+    pub ambient_follow: Option<String>,
 }
 
 /// `[overlap]` section -- working hours for places without their own.
@@ -169,23 +178,51 @@ pub struct GeneralConfig {
 #[serde(default)]
 pub struct OverlapConfig {
     /// Working hours.
-    pub default_window: WorkWindow,
+    pub default_window: WorkHours,
     /// Working days.
     pub default_days: Weekdays,
     /// Hours of "shoulder" time around each shift.
     pub shoulder_hours: u16,
     /// Working hours that `w` switches between.
-    pub hours_presets: Option<Vec<WorkWindow>>,
+    pub hours_presets: Option<Vec<WorkHours>>,
 }
 
 impl Default for OverlapConfig {
     fn default() -> Self {
         Self {
-            default_window: WorkWindow::default(),
+            default_window: WorkHours::default(),
             default_days: Weekdays::default(),
             shoulder_hours: 1,
             hours_presets: None,
         }
+    }
+}
+
+/// `[alerts]` section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertsConfig {
+    /// Such as `09:00 Tokyo=Asia/Tokyo`, `open London` and `close NYSE`.
+    pub list: Vec<Alert>,
+    /// Ring the terminal's bell.
+    pub bell: bool,
+    /// Show a desktop notification.
+    pub desktop: bool,
+}
+
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        Self {
+            list: Vec::new(),
+            bell: true,
+            desktop: true,
+        }
+    }
+}
+
+impl AlertsConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -324,6 +361,10 @@ fn parse_config(raw: &str) -> Result<FileConfig> {
     }
     if let Some(time) = &file.general.anchor_time {
         Time::strptime("%H:%M", time).with_context(|| format!("invalid anchor_time {time:?}"))?;
+    }
+    if let Some(time) = &file.general.ambient_follow {
+        Time::strptime("%H:%M", time)
+            .with_context(|| format!("invalid ambient_follow {time:?}"))?;
     }
     if let Some(step) = file.general.step_minutes
         && !(1..=MAX_STEP_MINUTES).contains(&step)
@@ -522,13 +563,13 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
         }),
         width: cli.width.or(general.width),
         plain: cli.plain || general.plain,
-        default_window: file.overlap.default_window,
+        default_window: file.overlap.default_window.clone(),
         default_days: file.overlap.default_days,
         hours_presets: file
             .overlap
             .hours_presets
             .clone()
-            .unwrap_or_else(|| DEFAULT_PRESETS.to_vec()),
+            .unwrap_or_else(default_presets),
         shoulder_hours: cli.shoulder_hours.unwrap_or(file.overlap.shoulder_hours),
         step_minutes: general.step_minutes.unwrap_or(DEFAULT_STEP_MINUTES),
         sort_mode: general.sort_mode.unwrap_or_default(),
@@ -545,5 +586,14 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
         overlap_row: general.overlap_row.unwrap_or(true),
         mouse: !cli.no_mouse && general.mouse.unwrap_or(true),
         theme: cli.theme.or(general.theme).unwrap_or_default(),
+        ambient_map: general.ambient_map.unwrap_or_default(),
+        ambient_follow: general
+            .ambient_follow
+            .as_deref()
+            .and_then(|time| Time::strptime("%H:%M", time).ok())
+            .unwrap_or(Time::constant(12, 0, 0, 0)),
+        alerts: file.alerts.list.clone(),
+        alert_bell: file.alerts.bell,
+        alert_desktop: file.alerts.desktop,
     })
 }

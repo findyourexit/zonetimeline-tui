@@ -11,7 +11,7 @@ use crate::core::cities::{Candidate, fold, search};
 use crate::core::model::ClockFormat;
 use crate::core::place::split_name;
 use crate::core::timezones::parse_zone;
-use crate::core::windows::Weekdays;
+use crate::core::windows::{Weekdays, WorkHours};
 
 /// Which pane of the Edit Window modal currently has focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,9 +69,23 @@ pub enum Modal {
         end_selected: usize,
         end_scroll_offset: usize,
         days: Weekdays,
+        /// The hours as they were, which may have breaks.
+        hours: WorkHours,
     },
     /// Text box for jumping to a time or date.
     GoTo {
+        input: String,
+        error: Option<String>,
+    },
+    /// The list of alerts, then timers.
+    Alerts { selected: usize },
+    /// Text box for a new alert.
+    NewAlert {
+        input: String,
+        error: Option<String>,
+    },
+    /// Text box for the time of day that the ambient map follows.
+    Follow {
         input: String,
         error: Option<String>,
     },

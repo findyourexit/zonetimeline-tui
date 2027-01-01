@@ -327,7 +327,8 @@ fn draw_place(
                 gap => (format_gap(gap), Style::new()),
             },
             Extra::Status => {
-                let (text, role) = status(zone.availability(instant, state.shoulder_minutes()));
+                let (text, role) =
+                    status(zone.availability(instant, state.shoulder_minutes()), state);
                 (text.to_string(), palette.style(role))
             }
         };
@@ -335,14 +336,19 @@ fn draw_place(
     }
 }
 
-/// How a place's availability is worded and coloured.
-pub(super) fn status(availability: Availability) -> (&'static str, Role) {
+/// How a place's availability is worded and coloured. Exchanges are open or closed.
+pub(super) fn status(availability: Availability, state: &AppState) -> (&'static str, Role) {
     let role = match availability {
         Availability::Core => Role::Good,
         Availability::Shoulder => Role::Caution,
         Availability::Off => Role::Muted,
     };
-    (availability.name(), role)
+    let word = match availability {
+        Availability::Core if state.shows_exchanges() => "open",
+        Availability::Off if state.shows_exchanges() => "closed",
+        availability => availability.name(),
+    };
+    (word, role)
 }
 
 /// The visible time range laid out over the bar's columns.
@@ -518,7 +524,12 @@ fn draw_overlap(
     let (at_work, _) = reach_counts(zones, state.instant(), shoulder);
     let muted = palette.style(Role::Muted);
     buffer.set_string(x + MARKERS, y, "Overlap", muted);
-    let count = format!("{at_work}/{} core", zones.len());
+    let word = if state.shows_exchanges() {
+        "open"
+    } else {
+        "core"
+    };
+    let count = format!("{at_work}/{} {word}", zones.len());
     let room = usize::from(columns.sky - columns.time);
     buffer.set_stringn(x + columns.time, y, count, room, muted);
     for column in 0..axis.width {

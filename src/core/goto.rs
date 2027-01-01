@@ -75,8 +75,13 @@ fn parse_date(text: &str) -> Result<Date, GotoError> {
     Date::strptime("%Y-%m-%d", text).map_err(|_| GotoError::Unrecognised)
 }
 
+/// A time of day on its own, such as `15:30` or `3pm`.
+pub fn parse_time_of_day(text: &str) -> Result<Time, GotoError> {
+    parse_clock(text.trim().to_ascii_lowercase().as_str())
+}
+
 /// `15:30`, `1530`, `15`, `3pm`, `3:30 pm`.
-fn parse_clock(text: &str) -> Result<Time, GotoError> {
+pub(super) fn parse_clock(text: &str) -> Result<Time, GotoError> {
     let (digits, meridiem) = if let Some(rest) = text.strip_suffix("am") {
         (rest.trim_end(), Some(0))
     } else if let Some(rest) = text.strip_suffix("pm") {

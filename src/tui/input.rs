@@ -46,6 +46,11 @@ enum Drag {
 impl Input {
     /// Handle a key press. Returns whether to quit.
     pub fn key(&mut self, state: &mut AppState, key: KeyEvent) -> bool {
+        // Any key means an alert has been seen. Esc does no more than that.
+        let was_ringing = !std::mem::take(&mut state.ringing).is_empty();
+        if was_ringing && key.code == KeyCode::Esc {
+            return false;
+        }
         if state.show_help {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('?') => state.show_help = false,
@@ -72,6 +77,9 @@ impl Input {
             modal_key(state, key);
             return false;
         }
+        if state.ambient.is_some() {
+            return self.ambient_key(state, key);
+        }
 
         // Option with left and right arrives as Alt+b and Alt+f in some terminals.
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -89,6 +97,35 @@ impl Input {
                 state.status = Some(NO_THEMES.to_string());
             }
             _ => return main_key(state, key),
+        }
+        false
+    }
+
+    /// Keys of the ambient view. Returns whether to quit.
+    fn ambient_key(&self, state: &mut AppState, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Char('q') => return true,
+            KeyCode::Esc | KeyCode::Char('V') => {
+                state.ambient = None;
+                return false;
+            }
+            KeyCode::Left | KeyCode::Char('h') => state.step_ambient(false),
+            KeyCode::Right | KeyCode::Char('l') => state.step_ambient(true),
+            KeyCode::Char('m') => state.cycle_ambient_map(),
+            KeyCode::Char('g') => state.open_follow(),
+            KeyCode::Char('A') => state.open_alerts(),
+            KeyCode::Char('M') => state.toggle_exchanges(),
+            KeyCode::Char('t') => state.toggle_clock(),
+            KeyCode::Char('T') if self.targets.themed => state.cycle_theme(),
+            KeyCode::Char('L') => state.toggle_map_labels(),
+            KeyCode::Char('N') => state.cycle_night_shade(),
+            _ => {}
+        }
+        if let Some(ambient) = &mut state.ambient {
+            if key.code == KeyCode::Char(' ') {
+                ambient.resume();
+            }
+            ambient.show_keys();
         }
         false
     }
@@ -114,6 +151,13 @@ impl Input {
     /// Handle a mouse event. Returns whether it changed anything.
     pub fn mouse(&mut self, state: &mut AppState, event: MouseEvent) -> bool {
         let (x, y) = (event.column, event.row);
+        if matches!(event.kind, MouseEventKind::Down(_)) && !state.ringing.is_empty() {
+            state.ringing.clear();
+            return true;
+        }
+        if state.ambient.is_some() && state.modal.is_none() {
+            return false;
+        }
         if state.modal.is_some() || state.show_help || state.show_clock_changes {
             self.drag = None;
             let code = match event.kind {
@@ -229,6 +273,17 @@ impl Input {
 }
 
 fn modal_key(state: &mut AppState, key: KeyEvent) {
+    if matches!(state.modal, Some(Modal::Alerts { .. })) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('A') => state.cancel_modal(),
+            KeyCode::Up | KeyCode::Char('k') => state.picker_up(),
+            KeyCode::Down | KeyCode::Char('j') => state.picker_down(),
+            KeyCode::Char('n' | 'a') | KeyCode::Enter => state.open_new_alert(),
+            KeyCode::Char('x' | 'd') | KeyCode::Delete => state.delete_alert(),
+            _ => {}
+        }
+        return;
+    }
     let is_edit_window = matches!(state.modal, Some(Modal::EditWindow { .. }));
     match key.code {
         KeyCode::Esc => state.cancel_modal(),
@@ -257,6 +312,7 @@ fn main_key(state: &mut AppState, key: KeyEvent) -> bool {
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     match key.code {
         KeyCode::Char('q') => return true,
+        KeyCode::Char('a' | 'x' | 'J' | 'K' | 'e' | 'w' | '*') if !state.can_edit_places() => {}
         KeyCode::Char('o') => state.cycle_sort_mode(),
         KeyCode::Char('a') => state.open_add_zone(),
         KeyCode::Char('x') => {
@@ -298,6 +354,9 @@ fn main_key(state: &mut AppState, key: KeyEvent) -> bool {
         KeyCode::Char('L') => state.toggle_map_labels(),
         KeyCode::Char('N') => state.cycle_night_shade(),
         KeyCode::Char('O') => state.toggle_overlap_row(),
+        KeyCode::Char('A') => state.open_alerts(),
+        KeyCode::Char('M') => state.toggle_exchanges(),
+        KeyCode::Char('V') => state.open_ambient(),
         KeyCode::Char('D') => state.show_clock_changes = true,
         KeyCode::Char('?') => state.open_help(),
         _ => {}

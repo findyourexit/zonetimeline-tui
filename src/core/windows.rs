@@ -1,7 +1,8 @@
 //! Working hours: daily windows, working days, and shoulder time.
 //!
 //! A [`WorkWindow`] is a daily time range written `HH:MM-HH:MM`, which may wrap
-//! past midnight. A [`Schedule`] pairs it with the [`Weekdays`] it *starts* on, so
+//! past midnight. [`WorkHours`] are one or more of them with breaks in between. A
+//! [`Schedule`] pairs those with the [`Weekdays`] they *start* on, so
 //! a Friday 22:00-06:00 shift runs into Saturday without making Saturday a
 //! working day. Shoulder time extends each shift on both sides.
 
@@ -14,12 +15,16 @@ use thiserror::Error;
 
 /// Total minutes in a day (24 × 60 = 1440).
 const MINUTES_PER_DAY: i32 = 24 * 60;
+/// Longest break. Anything longer is the night between two days, listed backwards.
+const MAX_BREAK: i32 = 12 * 60;
 
 /// Errors produced when working hours or days cannot be parsed.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum WindowError {
     #[error("invalid work window: {0} (expected HH:MM-HH:MM)")]
     Invalid(String),
+    #[error("working hours overlap or are out of order: {0}")]
+    Disordered(String),
     #[error("invalid working days: {0} (expected e.g. Mon-Fri or Sun,Tue)")]
     InvalidDays(String),
 }
@@ -70,12 +75,11 @@ pub struct WorkWindow {
 
 /// Working hours to switch between unless configured otherwise: 09:00-17:00,
 /// 08:00-18:00, 10:00-19:00 and 07:00-15:00.
-pub const DEFAULT_PRESETS: [WorkWindow; 4] = [
-    WorkWindow::from_hours(9, 17),
-    WorkWindow::from_hours(8, 18),
-    WorkWindow::from_hours(10, 19),
-    WorkWindow::from_hours(7, 15),
-];
+pub fn default_presets() -> Vec<WorkHours> {
+    [(9, 17), (8, 18), (10, 19), (7, 15)]
+        .map(|(start, end)| WorkWindow::from_hours(start, end).into())
+        .to_vec()
+}
 
 impl Default for WorkWindow {
     /// 09:00-17:00.
@@ -147,6 +151,111 @@ impl fmt::Display for WorkWindow {
 impl From<WorkWindow> for String {
     fn from(window: WorkWindow) -> Self {
         window.to_string()
+    }
+}
+
+/// A day's working hours: one window, or several with breaks in between, written
+/// `09:00-12:00,13:00-17:00`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct WorkHours(Vec<WorkWindow>);
+
+impl Default for WorkHours {
+    /// 09:00-17:00.
+    fn default() -> Self {
+        WorkWindow::default().into()
+    }
+}
+
+impl From<WorkWindow> for WorkHours {
+    fn from(window: WorkWindow) -> Self {
+        Self(vec![window])
+    }
+}
+
+impl WorkHours {
+    /// Windows in order, one after the other, all within a day of the first start.
+    fn new(windows: Vec<WorkWindow>) -> Option<Self> {
+        let hours = Self(windows);
+        let (first, _) = hours.spans().next()?;
+        let mut free_from = first;
+        for (start, end) in hours.spans() {
+            if !(free_from..=free_from + MAX_BREAK).contains(&start)
+                || end > first + MINUTES_PER_DAY
+            {
+                return None;
+            }
+            free_from = end;
+        }
+        Some(hours)
+    }
+
+    /// The windows, in order. There is at least one.
+    pub fn windows(&self) -> &[WorkWindow] {
+        &self.0
+    }
+
+    /// Start and end of each window, in minutes since the midnight before the first
+    /// one starts. Those past midnight go beyond a day.
+    fn spans(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let first = self.0.first().map_or(0, |w| i32::from(w.start_minute));
+        self.0.iter().map(move |window| {
+            let after = (i32::from(window.start_minute) - first).rem_euclid(MINUTES_PER_DAY);
+            (first + after, first + after + window.length_minutes())
+        })
+    }
+
+    /// From the first start to the last end.
+    pub fn outline(&self) -> WorkWindow {
+        WorkWindow {
+            start_minute: self.0[0].start_minute,
+            end_minute: self.0[self.0.len() - 1].end_minute,
+        }
+    }
+
+    /// The same hours from a new first start to a new last end. Breaks that no longer
+    /// fit go.
+    pub fn with_outline(&self, outline: WorkWindow) -> Self {
+        let mut windows = self.0.clone();
+        let last = windows.len() - 1;
+        windows[0].start_minute = outline.start_minute;
+        windows[last].end_minute = outline.end_minute;
+        Self::new(windows).unwrap_or_else(|| outline.into())
+    }
+}
+
+impl FromStr for WorkHours {
+    type Err = WindowError;
+
+    fn from_str(input: &str) -> Result<Self, WindowError> {
+        let windows = input.split(',').map(str::parse).collect::<Result<_, _>>()?;
+        Self::new(windows).ok_or_else(|| WindowError::Disordered(input.to_string()))
+    }
+}
+
+impl TryFrom<String> for WorkHours {
+    type Error = WindowError;
+
+    fn try_from(input: String) -> Result<Self, WindowError> {
+        input.parse()
+    }
+}
+
+impl fmt::Display for WorkHours {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, window) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str(",")?;
+            }
+            window.fmt(f)?;
+        }
+        Ok(())
+    }
+}
+
+impl From<WorkHours> for String {
+    fn from(hours: WorkHours) -> Self {
+        hours.to_string()
     }
 }
 
@@ -290,10 +399,10 @@ impl From<Weekdays> for String {
     }
 }
 
-/// When someone works: a daily window and the days its shifts start on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// When someone works: daily hours and the days on which they start.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Schedule {
-    pub window: WorkWindow,
+    pub hours: WorkHours,
     pub days: Weekdays,
 }
 
@@ -302,7 +411,6 @@ impl Schedule {
     pub fn availability(&self, local: DateTime, shoulder_minutes: u16) -> Availability {
         let minute = i32::from(local.hour()) * 60 + i32::from(local.minute());
         let shoulder = i32::from(shoulder_minutes);
-        let length = self.window.length_minutes();
         let today = local.weekday();
         let mut near_shift = false;
         // Yesterday's shift may still be running, and tomorrow's shoulder may
@@ -311,12 +419,13 @@ impl Schedule {
             if !self.days.contains(starts_on) {
                 continue;
             }
-            let start = day * MINUTES_PER_DAY + i32::from(self.window.start_minute);
-            let end = start + length;
-            if (start..end).contains(&minute) {
-                return Availability::Core;
+            for (start, end) in self.hours.spans() {
+                let (start, end) = (start + day * MINUTES_PER_DAY, end + day * MINUTES_PER_DAY);
+                if (start..end).contains(&minute) {
+                    return Availability::Core;
+                }
+                near_shift |= (start - shoulder..end + shoulder).contains(&minute);
             }
-            near_shift |= (start - shoulder..end + shoulder).contains(&minute);
         }
         if near_shift {
             Availability::Shoulder
@@ -340,7 +449,7 @@ mod tests {
 
     fn schedule(window: &str, days: &str) -> Schedule {
         Schedule {
-            window: window.parse().unwrap(),
+            hours: window.parse().unwrap(),
             days: days.parse().unwrap(),
         }
     }
@@ -385,7 +494,7 @@ mod tests {
     #[test]
     fn weekends_are_off_by_default() {
         let s = Schedule {
-            window: WorkWindow::default(),
+            hours: WorkHours::default(),
             days: Weekdays::default(),
         };
         assert_eq!(at(&s, Weekday::Friday, "10:00", 60), Core);
@@ -408,6 +517,51 @@ mod tests {
         assert_eq!(at(&s, Weekday::Monday, "09:00", 0), Core);
         assert_eq!(at(&s, Weekday::Tuesday, "08:59", 0), Core);
         assert_eq!(at(&s, Weekday::Tuesday, "09:00", 0), Off);
+    }
+
+    #[test]
+    fn breaks_are_off_or_shoulder_time() {
+        let s = schedule("09:00-11:30,13:00-15:00", "Mon-Fri");
+        for (time, shoulder, expected) in [
+            ("11:29", 0, Core),
+            ("11:30", 0, Off),
+            ("12:59", 0, Off),
+            ("13:00", 0, Core),
+            ("15:00", 0, Off),
+            ("11:45", 30, Shoulder),
+            ("12:15", 30, Off),
+            ("12:45", 30, Shoulder),
+        ] {
+            assert_eq!(at(&s, Weekday::Monday, time, shoulder), expected, "{time}");
+        }
+        // A break in a night shift, which still belongs to Friday.
+        let s = schedule("22:00-01:00,02:00-06:00", "Mon-Fri");
+        assert_eq!(at(&s, Weekday::Saturday, "01:30", 0), Off);
+        assert_eq!(at(&s, Weekday::Saturday, "02:00", 0), Core);
+        assert_eq!(at(&s, Weekday::Monday, "02:00", 0), Off);
+    }
+
+    #[test]
+    fn hours_with_breaks_round_trip_and_must_be_in_order() {
+        let hours: WorkHours = "09:00-12:00, 13:00-17:00".parse().unwrap();
+        assert_eq!(hours.to_string(), "09:00-12:00,13:00-17:00");
+        for bad in [
+            "",
+            "09:00-12:00,",
+            "13:00-17:00,09:00-12:00",
+            "09:00-12:00,11:00-17:00",
+            "09:00-12:00,13:00-10:00",
+        ] {
+            assert!(bad.parse::<WorkHours>().is_err(), "{bad:?}");
+        }
+        let moved = |outline: &str| hours.with_outline(outline.parse().unwrap()).to_string();
+        assert_eq!(moved("08:00-18:00"), "08:00-12:00,13:00-18:00");
+        assert_eq!(
+            moved("09:00-12:30"),
+            "09:00-12:30",
+            "the break no longer fits"
+        );
+        assert_eq!(moved("14:00-22:00"), "14:00-22:00");
     }
 
     #[test]

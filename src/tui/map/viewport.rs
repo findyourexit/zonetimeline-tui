@@ -61,6 +61,17 @@ impl Viewport {
         })
     }
 
+    /// The whole map turned to have the longitude `middle` in the middle, to the
+    /// nearest dot.
+    pub fn turned(area: Rect, middle: f64) -> Option<Self> {
+        let whole = Self::fit(area, 1, (0.0, 0.0))?;
+        let dot = 360.0 / (f64::from(whole.cells.width) * 2.0);
+        Some(Self {
+            west: wrap_lon((middle / dot).round() * dot - 180.0),
+            ..whole
+        })
+    }
+
     pub fn contains(&self, x: u16, y: u16) -> bool {
         self.cells.contains(Position::new(x, y))
     }

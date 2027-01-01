@@ -124,7 +124,7 @@ fn place<'a>(model: &ComparisonModel, zone: &'a ResolvedZone) -> Place<'a> {
         utc_offset_minutes: offset,
         minutes_from_home: offset - offset_minutes(&model.home, instant),
         status: zone.availability(instant, shoulder).name(),
-        working_hours: zone.schedule.window.to_string(),
+        working_hours: zone.schedule.hours.to_string(),
         working_days: zone.schedule.days.to_string(),
         daylight: !solar::is_night(&sun, location.lat, location.lon),
         location: (location.placement == Placement::Geographic)

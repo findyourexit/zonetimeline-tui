@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cities::{find_city, fold, search};
 use super::timezones::{TimezoneError, ZoneHandle, parse_zone};
-use super::windows::{Weekdays, WorkWindow};
+use super::windows::{Weekdays, WorkHours};
 
 /// Regions whose zone names end in something other than a city, so the last
 /// segment alone would mislead (`US/Pacific`, `Etc/GMT+5`).
@@ -70,7 +70,7 @@ pub struct Place {
     pub location: Option<Location>,
     /// Working hours in local time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hours: Option<WorkWindow>,
+    pub hours: Option<WorkHours>,
     /// Days on which a shift starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub days: Option<Weekdays>,

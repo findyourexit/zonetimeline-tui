@@ -12,11 +12,14 @@ use crossterm::execute;
 use jiff::Timestamp;
 
 use crate::tui::input::Input;
+use crate::tui::notify;
 use crate::tui::state::AppState;
 use crate::tui::view::render_to_buffer;
 
 /// How often to look at the clock while nothing happens.
 const TICK: Duration = Duration::from_millis(100);
+/// The same while the ambient map turns.
+const FRAME: Duration = Duration::from_millis(40);
 
 /// Enter the interactive TUI, blocking until the user quits.
 pub fn run(mut state: AppState) -> Result<()> {
@@ -29,10 +32,23 @@ pub fn run(mut state: AppState) -> Result<()> {
     }
 
     let mut input = Input::default();
-    // The screen only changes on input and when a minute passes.
+    // The screen only changes on input and when a minute passes, or for the ambient
+    // view a second.
     let mut redraw = true;
     loop {
-        redraw |= state.refresh_now(Timestamp::now())?;
+        let now = Timestamp::now();
+        redraw |= state.refresh_now(now)?;
+        redraw |= state.tick_ambient(now);
+        let due = state.due_alerts(now);
+        if !due.is_empty() {
+            redraw = true;
+            if state.session.alert_bell {
+                notify::bell();
+            }
+            if state.session.alert_desktop && !due.iter().all(|text| notify::desktop(text)) {
+                state.status = Some("Desktop notifications aren't available here".to_string());
+            }
+        }
         if redraw {
             terminal.draw(|frame| {
                 let area = frame.area();
@@ -43,7 +59,11 @@ pub fn run(mut state: AppState) -> Result<()> {
         // Take everything that is waiting before drawing again, so that a held key
         // or a drag never falls behind.
         redraw = false;
-        let mut wait = TICK;
+        let mut wait = if state.ambient_is_turning() {
+            FRAME
+        } else {
+            TICK
+        };
         while event::poll(wait)? {
             wait = Duration::ZERO;
             match event::read()? {

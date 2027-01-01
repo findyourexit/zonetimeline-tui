@@ -13,7 +13,7 @@ use zonetimeline_tui::core::model::{
     BarColor, ClockFormat, LandColor, MapLabels, SessionConfig, SortMode, ViewMode,
 };
 use zonetimeline_tui::core::place::Place;
-use zonetimeline_tui::core::windows::DEFAULT_PRESETS;
+use zonetimeline_tui::core::windows::default_presets;
 
 /// A config a 0.4 user would have: every old key, a custom order, and UTC.
 const VERSION_1: &str = r#"
@@ -135,7 +135,10 @@ fn version_1_converts_without_losing_places_order_or_hours() {
         zones(&session),
         ["UTC", "Asia/Tokyo", "Europe/London", "America/New_York"]
     );
-    assert_eq!(session.places[1].hours.unwrap().to_string(), "22:00-06:00");
+    assert_eq!(
+        session.places[1].hours.as_ref().unwrap().to_string(),
+        "22:00-06:00"
+    );
     assert_eq!(session.places[2].hours, None);
     assert_eq!(session.default_window.to_string(), "08:00-16:00");
     assert_eq!(session.default_days.to_string(), "Mon-Fri");
@@ -599,7 +602,7 @@ fn views_and_colours_are_read_from_the_config() {
 fn presets_and_the_mouse_can_be_configured() {
     let text = |overlap: &str| format!("version = 2\n[overlap]\n{overlap}\n");
     let session = merge(&[], &load(&text("")).unwrap());
-    assert_eq!(session.hours_presets, DEFAULT_PRESETS);
+    assert_eq!(session.hours_presets, default_presets());
     assert!(session.mouse);
 
     let own = "hours_presets = [\"06:00-14:00\", \"22:00-06:00\"]";
@@ -628,4 +631,36 @@ fn the_theme_comes_from_the_command_line_then_the_file() {
     );
     assert_eq!(merge(&[], &file).theme, ThemeName::Nord);
     assert_eq!(merge(&["--theme", "light"], &file).theme, ThemeName::Light);
+}
+
+#[test]
+fn hours_with_breaks_alerts_and_the_ambient_map_load() {
+    use zonetimeline_tui::core::model::AmbientMap;
+    let text = r#"
+version = 2
+[general]
+ambient_map = "follow"
+ambient_follow = "07:30"
+[alerts]
+list = ["09:00 Tokyo", "open NYSE"]
+desktop = false
+[[places]]
+zone = "Europe/Madrid"
+hours = "09:00-14:00,16:00-19:00"
+"#;
+    let session = merge(&[], &load(text).unwrap());
+    assert_eq!(session.ambient_map, AmbientMap::Follow);
+    assert_eq!(session.ambient_follow.to_string(), "07:30:00");
+    assert_eq!(session.alerts.len(), 2);
+    assert!(session.alert_bell && !session.alert_desktop);
+    let hours = session.places[0].hours.as_ref().unwrap();
+    assert_eq!(hours.to_string(), "09:00-14:00,16:00-19:00");
+
+    for bad in [
+        "[general]\nambient_follow = \"noonish\"",
+        "[alerts]\nlist = [\"someday\"]",
+        "[overlap]\ndefault_window = \"13:00-17:00,09:00-12:00\"",
+    ] {
+        assert!(load(&format!("version = 2\n{bad}\n")).is_err(), "{bad}");
+    }
 }
