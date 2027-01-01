@@ -9,7 +9,7 @@ use zonetimeline_tui::config::{
     CONFIG_VERSION, ConfigRoots, ConfigSource, FileConfig, Store, load_file_config, locate_config,
     merge_with_cli, reset_config,
 };
-use zonetimeline_tui::core::model::{SessionConfig, SortMode, ViewMode};
+use zonetimeline_tui::core::model::{BarColor, LandColor, SessionConfig, SortMode, ViewMode};
 use zonetimeline_tui::core::place::Place;
 
 /// A config a 0.4 user would have: every old key, a custom order, and UTC.
@@ -344,7 +344,7 @@ fn defaults_apply_without_a_config() {
     assert_eq!(session.step_minutes, 15);
     assert_eq!(session.shoulder_hours, 1);
     assert_eq!(session.sort_mode, SortMode::UtcOffsetAsc);
-    assert_eq!(session.default_view, ViewMode::Timeline);
+    assert_eq!(session.default_view, ViewMode::Both);
 }
 
 #[test]
@@ -539,4 +539,43 @@ fn edits_made_to_the_file_while_running_are_respected() {
     let reloaded = load_file_config(&source(&path)).unwrap();
     assert_eq!(reloaded.general.step_minutes, Some(5));
     assert_eq!(reloaded.general.sort_mode, Some(SortMode::LabelAsc));
+}
+
+#[test]
+fn views_and_colours_are_read_from_the_config() {
+    let general = |settings: &str| {
+        merge(
+            &[],
+            &load(&format!("version = 2\n[general]\n{settings}\n")).unwrap(),
+        )
+    };
+    for (name, view) in [
+        ("both", ViewMode::Both),
+        ("map", ViewMode::Map),
+        ("table", ViewMode::Table),
+        // The main view before 0.7, saved by pressing s.
+        ("timeline", ViewMode::Both),
+    ] {
+        let session = general(&format!("default_view = \"{name}\""));
+        assert_eq!(session.default_view, view, "{name}");
+    }
+    assert_eq!(general("").land_color, LandColor::Neutral);
+    assert_eq!(
+        general("land_color = \"closest\"").land_color,
+        LandColor::Closest
+    );
+    assert_eq!(general("").bar_color, BarColor::City);
+    assert_eq!(
+        general("bar_color = \"status\"").bar_color,
+        BarColor::Status
+    );
+
+    let color = |number: u8| {
+        load(&format!(
+            "version = 2\n[[places]]\nzone = \"UTC\"\ncolor = {number}\n"
+        ))
+    };
+    assert_eq!(color(10).unwrap().places[0].color, Some(10));
+    assert!(color(0).is_err());
+    assert!(color(11).is_err());
 }

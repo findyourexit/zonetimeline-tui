@@ -20,15 +20,19 @@ pub fn run(mut state: AppState) -> Result<()> {
     let mut terminal = ratatui::init();
     let _guard = TerminalGuard;
 
+    // The screen only changes on input and when a minute passes.
+    let mut redraw = true;
     loop {
-        state.refresh_now(Timestamp::now())?;
+        redraw |= state.refresh_now(Timestamp::now())?;
+        if redraw {
+            terminal.draw(|frame| {
+                let area = frame.area();
+                render_to_buffer(frame.buffer_mut(), area, &state);
+            })?;
+        }
 
-        terminal.draw(|frame| {
-            let area = frame.area();
-            render_to_buffer(frame.buffer_mut(), area, &state);
-        })?;
-
-        if !event::poll(Duration::from_millis(100))? {
+        redraw = event::poll(Duration::from_millis(100))?;
+        if !redraw {
             continue;
         }
 
@@ -102,7 +106,7 @@ pub fn run(mut state: AppState) -> Result<()> {
             KeyCode::Up | KeyCode::Char('k') => state.focus_up(),
             KeyCode::Down | KeyCode::Char('j') => state.focus_down(),
             KeyCode::Char('n') => state.jump_to_now(),
-            KeyCode::Char('m') => state.toggle_view(),
+            KeyCode::Char('m') => state.cycle_view(),
             KeyCode::Char('?') => state.show_help = true,
             _ => {}
         }

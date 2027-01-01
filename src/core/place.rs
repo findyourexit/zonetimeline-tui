@@ -10,6 +10,9 @@ use super::windows::{Weekdays, WorkWindow};
 /// segment alone would mislead (`US/Pacific`, `Etc/GMT+5`).
 const NON_CITY_REGIONS: [&str; 6] = ["Brazil", "Canada", "Chile", "Etc", "Mexico", "US"];
 
+/// How many colours places can have.
+pub const COLORS: u8 = 10;
+
 /// A point on the map, to a hundredth of a degree (about a kilometre).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
@@ -71,6 +74,9 @@ pub struct Place {
     /// Days on which a shift starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub days: Option<Weekdays>,
+    /// Which of the [`COLORS`] stands for this place, from 1. Chosen when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
 }
 
 impl Place {
@@ -82,6 +88,7 @@ impl Place {
             location: None,
             hours: None,
             days: None,
+            color: None,
         }
     }
 

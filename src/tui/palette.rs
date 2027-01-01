@@ -7,6 +7,7 @@
 use ratatui::style::{Color, Modifier, Style};
 
 use crate::core::model::MinuteClass;
+use crate::core::place::COLORS;
 
 /// Rendering fidelity, highest to lowest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,75 @@ pub fn from_env() -> Capability {
     detect(colorterm.as_deref(), term.as_deref(), no_color)
 }
 
+/// A truecolor value.
+pub type Rgb = (u8, u8, u8);
+
+/// Colours with a meaning beyond a [`Role`], for truecolor terminals.
+pub struct Theme {
+    /// One per place, indexed by its colour number less one.
+    cities: [Rgb; COLORS as usize],
+    /// Land where the time matches no place on the list.
+    pub land: Rgb,
+    /// Map background by day and by night.
+    pub day: Rgb,
+    pub night: Rgb,
+    /// What bars fade to outside working hours.
+    pub bar: Rgb,
+}
+
+impl Theme {
+    /// The colour of a place.
+    pub fn city(&self, color: u8) -> Rgb {
+        self.cities[usize::from(color.saturating_sub(1)) % self.cities.len()]
+    }
+}
+
+static MIDNIGHT: Theme = Theme {
+    cities: [
+        (0x38, 0xbd, 0xf8), // sky
+        (0xfb, 0xb0, 0x24), // amber
+        (0xa7, 0x8b, 0xfa), // violet
+        (0x4a, 0xde, 0x80), // green
+        (0xfb, 0x71, 0x85), // rose
+        (0x2d, 0xd4, 0xbf), // teal
+        (0xfb, 0x8c, 0x3c), // orange
+        (0x60, 0x8d, 0xff), // blue
+        (0xf4, 0x72, 0xd0), // pink
+        (0xc4, 0xe0, 0x3a), // lime
+    ],
+    land: (0x5a, 0x62, 0x78),
+    day: (0x14, 0x1d, 0x33),
+    night: (0x07, 0x0a, 0x16),
+    bar: (0x1c, 0x1f, 0x29),
+};
+
+const ANSI_CITIES: [Color; COLORS as usize] = [
+    Color::LightCyan,
+    Color::LightYellow,
+    Color::LightMagenta,
+    Color::LightGreen,
+    Color::LightRed,
+    Color::Cyan,
+    Color::Yellow,
+    Color::LightBlue,
+    Color::Magenta,
+    Color::Green,
+];
+
+/// The colour `t` of the way from `from` to `to`.
+pub fn mix(from: Rgb, to: Rgb, t: f64) -> Rgb {
+    let channel = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8;
+    (
+        channel(from.0, to.0),
+        channel(from.1, to.1),
+        channel(from.2, to.2),
+    )
+}
+
+pub fn rgb((r, g, b): Rgb) -> Color {
+    Color::Rgb(r, g, b)
+}
+
 /// Maps semantic roles to concrete styles for a fixed capability.
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
@@ -87,6 +157,22 @@ impl Palette {
 
     pub fn capability(&self) -> Capability {
         self.cap
+    }
+
+    pub fn theme(&self) -> &'static Theme {
+        &MIDNIGHT
+    }
+
+    /// Text in a place's colour. Plain in monochrome.
+    pub fn city(&self, color: u8) -> Style {
+        match self.cap {
+            Capability::Truecolor => Style::new().fg(rgb(self.theme().city(color))),
+            Capability::Ansi16 => {
+                let index = usize::from(color.saturating_sub(1)) % ANSI_CITIES.len();
+                Style::new().fg(ANSI_CITIES[index])
+            }
+            Capability::Monochrome => Style::new(),
+        }
     }
 
     /// Style for a role. Ribbon states use background fills; markers/labels use fg.

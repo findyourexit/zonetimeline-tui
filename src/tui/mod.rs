@@ -9,11 +9,11 @@
 pub mod app;
 /// Modal dialog data types, timezone picker entries, and time-slot helpers.
 pub mod forms;
-/// World map view: braille Web-Mercator globe with day/night and zone markers.
+/// World map data: land by time zone, place locations, and the sun.
 pub mod map;
 /// Color-capability detection and semantic role → style mapping.
 pub mod palette;
-/// Pure ribbon logic: state classification, overlap aggregation, cell packing.
+/// Pure logic behind the bars: how a day's working hours fall on columns.
 pub mod ribbon;
 /// Application state machine managing focus, zones, sort order, and modals.
 pub mod state;

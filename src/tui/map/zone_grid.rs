@@ -61,8 +61,12 @@ impl ZoneGrid {
         if !(0.0..ROWS as f64).contains(&row) {
             return None;
         }
-        let cell = row as usize * COLUMNS + (column as usize).min(COLUMNS - 1);
-        usize::from(self.cells[cell]).checked_sub(1)
+        self.zone_of_cell(row as usize, (column as usize).min(COLUMNS - 1))
+    }
+
+    /// The zone of one cell, counted from the north-west.
+    pub fn zone_of_cell(&self, row: usize, column: usize) -> Option<usize> {
+        usize::from(self.cells[row * COLUMNS + column]).checked_sub(1)
     }
 }
 

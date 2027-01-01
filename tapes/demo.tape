@@ -1,20 +1,20 @@
 # Hero demo GIF for the top of the README (-> assets/demo.gif).
 #
-# A guided tour: the live timeline ribbons (cursor sweep + At-cursor inspector),
-# a hop to the world map (day/night terminator, per-zone markers), then back.
+# A guided tour: the map and table together as time moves, then the map alone, the
+# table alone, and back.
 #
 # Regenerate from the repo root:
 #   cargo build --release && vhs tapes/demo.tape
 # Requires vhs, ttyd and ffmpeg on PATH. Zones live in tapes/demo.toml and the
 # launch runs inside the hidden setup block, so the GIF opens on the rendered
-# TUI. The anchor is left live, so the view is centred on "now" (▼ marker).
+# TUI. The clock is live.
 
 Output assets/demo.gif
 
 Set Shell "bash"
 Set FontSize 16
 Set Width 1100
-Set Height 640
+Set Height 800
 Set Padding 15
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 55ms
@@ -35,46 +35,28 @@ Enter
 Sleep 2s
 Show
 
-# Open on the rendered timeline for a beat before interacting.
+# Open on the main screen for a beat before interacting.
+Sleep 1.8s
+
+# Move through the day: night crosses the map and every local time advances.
+Right@130ms 40
+Sleep 1.2s
+
+# Walk down the list; the details line follows.
+Down@900ms 3
+Sleep 1.2s
+
+# Back to now.
+Type "n"
 Sleep 1.5s
 
-# Sweep the cursor across the day in 30-minute steps; the At-cursor panel tracks it.
-Right@220ms 12
-Sleep 1s
-Left@220ms 12
-Sleep 1s
-
-# Jump the cursor to "now" (also marked by the ▼ caret).
-Type "n"
-Sleep 1.2s
-
-# Walk the zone focus down the stack and back up.
-Down@320ms 3
-Sleep 700ms
-Up@320ms 3
-Sleep 1.2s
-
-# Swap to the world map — the striking day/night globe.
+# The map alone, the table alone, then both again.
 Type "m"
 Sleep 1.8s
-
-# Walk the focus across the globe: the highlight hops between cities and the
-# status line names each zone's local time and availability.
-Down@1000ms 4
-Sleep 1.4s
-
-# Sweep the cursor forward: the night hemisphere drifts west and every local
-# time advances in step.
-Right@800ms 5
-Sleep 1.4s
-
-# Snap back to now.
-Type "n"
-Sleep 1.8s
-
-# Return to the timeline to close the loop.
 Type "m"
-Sleep 1.4s
+Sleep 1.8s
+Type "m"
+Sleep 1.5s
 
 # Quit inside a hidden block so the exit-to-shell frame is never captured
 # (otherwise it flashes the command line when the GIF loops).

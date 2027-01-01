@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **A new main screen.** The map and the table now show together, and <kbd>m</kbd> switches between both, the map alone and the table alone. Each place has its own colour on the map, in the table and on its bar.
+- **Real time zone borders.** Land on the map is coloured where clocks show the same time as one of your places.
+- Each row shows day or night, the time zone's short name, its offset and its gap to home. A line below describes the selected place: when work starts or ends, sunrise and sunset, and the next clock change.
+- A warning when the gap between a place and home is about to change because of a clock change.
+- **Small windows.** The screen turns compact instead of asking for 80×24, and works down to 24×4.
+- `bar_color = "status"` keeps the green, amber and grey bars. `land_color = "closest"` colours all land by the place closest in time.
+
+### Changed
+
+- `default_view` is now `both`, `map` or `table`. `timeline`, from earlier versions, means `both`.
+- The map no longer repeats sideways in wide windows.
+- The screen redraws only when something changes, so an idle `ztl` uses much less processor time.
+
 ## [0.6.0] - 2027-01-01
 
 ### Added

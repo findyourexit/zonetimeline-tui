@@ -13,7 +13,7 @@ A terminal tool for visually comparing time zones — built for distributed team
 See at a glance where working hours overlap across zones, find meeting slots without mental arithmetic, and manage your zone list interactively. Ships as a single binary with both a rich TUI and a plain-text mode for scripts and pipes.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/demo.gif" alt="Zone Timeline TUI — a guided tour of the live timeline ribbons and the world map view, driven by the shared cursor and day/night terminator" width="800" />
+  <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/demo.gif" alt="Zone Timeline TUI — a world map above a table of places, each with its local time and working hours" width="800" />
 </p>
 
 ## Quick Start
@@ -85,7 +85,7 @@ ztl list
 |-------------------|-----------------------------------------|
 | *(none)*          | Launch the interactive TUI              |
 | `PLACE...`        | Show only these places for this session |
-| `--map`           | Launch the TUI on the world map view    |
+| `--map`           | Launch the TUI with the map alone       |
 | `--plain`         | Render a text timeline and exit         |
 | `--reset`         | Restore the default places and settings |
 | `list`            | Print supported timezone names and exit |
@@ -97,43 +97,40 @@ ztl list
 - `--width` sets the plain-text output width in columns.
 - `--shoulder-hours` controls how many hours outside the work window are marked as shoulder time (default: 1).
 
-### The Timeline View
+### The Main Screen
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/timeline.gif" alt="Moving the 30-minute cursor updates the At-cursor inspector; ▼ marks now" width="800" />
+  <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/timeline.gif" alt="Moving through the day updates the map, the table and the bars together; ▼ marks now and ◆ the time being looked at" width="800" />
 </p>
 
-Each zone is shown as a continuous **availability ribbon** rather than a grid of numbers:
+A world map sits above a table of your places. Everything shows the same instant: the live clock, or whatever time you move to.
 
-- Every minute is one of three states: **Core** work hours, **shoulder** time (±`--shoulder-hours`), or **Off**-hours, each with its own colour (and a distinct shade character in monochrome). A one-line **legend** in the header spells out the colours and markers, so nothing needs memorising.
-- An **Overlap** strip beneath the ribbons shows when people are mutually available, drawn as a braille histogram whose dot height reflects how many zones are reachable. A summary line names the best meeting window inline, including its time at home, length, reach (e.g. `4/6`), and tier (*ideal* / *feasible* / *fallback*).
-- The hour axis is in **home** time and covers the whole day there. Home is this computer's time zone until you press <kbd>*</kbd> on a place to choose another.
-- A movable **cursor** (`◆`) drives the **At cursor** inspector, which lists the exact local day, time and status for every place at that instant. It follows the live clock until you move it; a `▼` marker then tracks **now**, and the title shows how far away you are.
-- Move by 15 minutes, an hour or a day, or press <kbd>g</kbd> and type a time (`15:30`, `3pm`, `15:30z`), an offset (`+2h`, `-1d`) or a date (`2027-03-28 09:00`).
+- **Table.** Each row has the local day and time, whether it is day (`☼`) or night (`☾`) there, the time zone, the gap to home, and a bar for the day. A day that differs from the one at home is highlighted.
+- **Bars.** A bar is in its place's colour: bright in working hours, dimmer in shoulder time (±`--shoulder-hours`), and faint otherwise. Set `bar_color = "status"` for green, amber and grey instead.
+- **Hours** run along the top in **home** time and cover the whole day there. Home is this computer's time zone until you press <kbd>*</kbd> on a place to choose another.
+- **Markers.** `▼` is now. `◆` is the time you have moved to, and the top line says how far away that is.
+- **Overlap** shows how many places can be reached through the day: the taller the dots, the more there are. **Best** lists the best times to meet, with their length, how many places they suit and how well (*ideal*, *feasible* or *fallback*).
+- **Details** at the bottom cover the selected place: when work starts or ends, sunrise and sunset, the next clock change, and any coming change in its gap to home.
 
-Rendering adapts to your terminal's colour support: 24-bit truecolour, falling back to 16-colour, then to monochrome block shading.
+Move by 15 minutes, an hour or a day, or press <kbd>g</kbd> and type a time (`15:30`, `3pm`, `15:30z`), an offset (`+2h`, `-1d`) or a date (`2027-03-28 09:00`).
 
-### Responsive Layout
+Press <kbd>m</kbd> to switch between the map and table together, the map alone, and the table alone.
 
-The timeline **scales to fill the available width** — widen the pane and each column covers a finer slice of time (the hour axis gains detail); narrow it and each column covers more. At typical widths a column spans well under 30 minutes. When there are more zones than vertical space, the rows **scroll** and a scrollbar appears.
-
-Below **80×24** the tool shows a resize prompt — that is the minimum size for a legible render.
-
-### The World Map View
-
-Press <kbd>m</kbd> to swap the timeline for a **world map** — every configured zone plotted on a Unicode-braille Mercator projection of the globe, shaded by a day/night terminator that tracks the instant under the cursor.
+### The Map
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/map.gif" alt="Zone Timeline TUI — world map with day/night terminator, availability-coloured markers and the focused zone highlighted" width="800" />
+  <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/map.gif" alt="The world map alone, with land coloured by place and night falling as time moves on" width="800" />
 </p>
 
-- Each zone is a marker at its real location, coloured by the same **Core / Shoulder / Off** availability as the timeline. The focused zone is highlighted (`◉`) and its local time and status are spelled out on a line beneath the map.
-- A shaded **night hemisphere** and terminator curve track the instant under the cursor, so a glance shows who is awake. Moving the cursor (<kbd>h</kbd>/<kbd>l</kbd>) sweeps day and night across the globe; <kbd>n</kbd> snaps back to now.
-- Zones with no real location (`UTC` and fixed `UTC±HH:MM` offsets, for example) sit on the equator at their offset longitude, drawn with a hollow `○` marker.
-- The map keeps its proportions at any size: it reflows to fill the terminal, **tiles horizontally** to fill a wide pane (the world wraps like a cylinder) and letterboxes any surplus vertical space, and adapts to your terminal's colour support (truecolour → 16-colour → monochrome) just like the timeline.
+- Land has the colour of one of your places when **clocks there show the same time**, following real time zone borders. Other land is grey, or set `land_color = "closest"` to give it a dimmed colour from the place closest in time.
+- The night side is darker, and moves as you move through time.
+- The selected place is `◉`. Places with no real location, such as `UTC+5:30`, are a hollow `○` on the equator.
 
-> [!NOTE]
-> The coastlines (provided by [Natural Earth](https://www.naturalearthdata.com/) – `ne_110m_coastline`) and per-zone coordinates (from the [IANA time zone database](https://www.iana.org/time-zones) – `zone1970.tab`, `zone.tab` and `backward`) are both vendored into `src/tui/map/` as generated tables so the build stays offline. Regenerate them from pinned upstream revisions with `cargo xtask gen-map-data`. CI re-runs the generator and fails on any drift.
+### Small Windows and Limited Colour
+
+Columns drop out in order of importance as the window narrows. Below 76 columns or 13 rows the screen turns compact, with one line per place, and works down to 24 columns by 4 rows.
+
+Colours adapt to your terminal: 24-bit, then 16 colours, then none. Without 24-bit colour, bars show working hours in green, amber and grey or in shades. Nothing relies on colour alone.
 
 ### Adding a Place
 
@@ -156,7 +153,7 @@ The list covers cities of 50,000 people or more, plus capitals. For anywhere sma
 | <kbd>n</kbd>                                                    | Back to now                 |
 | <kbd>Up</kbd> / <kbd>Down</kbd>, <kbd>j</kbd> / <kbd>k</kbd>    | Select a place              |
 | <kbd>*</kbd>                                                    | Set or clear home           |
-| <kbd>m</kbd>                                                    | Toggle world map view       |
+| <kbd>m</kbd>                                                    | Map and table, map, table   |
 | <kbd>a</kbd>                                                    | Add a city or time zone     |
 | <kbd>x</kbd>                                                    | Remove zone                 |
 | <kbd>J</kbd> / <kbd>K</kbd>                                     | Reorder (Manual sort)       |
@@ -189,7 +186,7 @@ If no places are provided via CLI or config, a default set is used: `UTC`, `loca
 - `ztl PLACE...` and `--zones` show only the places you list.
 - `--zone` adds to your saved places, or to that list if you give both.
 
-The TUI opens on the timeline by default. Set `default_view = "map"` in the `[general]` section — or pass `--map` — to open on the world map instead. Pressing <kbd>s</kbd> saves whichever view you are in as the default.
+The TUI opens with the map and table. Set `default_view` to `map` or `table` in the `[general]` section to open with one alone, or pass `--map`. Pressing <kbd>s</kbd> saves the view you are in as the default.
 
 ### Example configuration
 
@@ -199,7 +196,9 @@ version = 2
 [general]
 step_minutes = 15
 sort_mode = "utc_offset_asc"
-default_view = "timeline"
+default_view = "both"
+bar_color = "city"
+land_color = "neutral"
 
 [overlap]
 default_window = "09:00-17:00"
@@ -220,9 +219,10 @@ hours = "08:00-16:00"
 days = "Sun-Thu"
 ```
 
-- **Places** need a `zone`: an IANA name, `local`, `UTC`, or an offset such as `UTC+5:30`. `name` is optional, and lets two places share a zone. `location` is an optional `[latitude, longitude]` for the map; adding a city fills it in. Unset `hours` and `days` follow the `[overlap]` defaults.
+- **Places** need a `zone`: an IANA name, `local`, `UTC`, or an offset such as `UTC+5:30`. `name` is optional, and lets two places share a zone. `location` is an optional `[latitude, longitude]` for the map; adding a city fills it in. Unset `hours` and `days` follow the `[overlap]` defaults. `color` is a number from 1 to 10, chosen for you when unset.
 - **Hours** are `HH:MM-HH:MM` in local time and may cross midnight. An overnight shift belongs to the day it starts, so `22:00-06:00` on `Mon-Fri` runs into Saturday morning.
 - **Days** are a range (`Mon-Fri`, `Sun-Thu`), a list (`Mon,Wed`), `daily` or `none`.
+- **Colours**: `bar_color` is `city` or `status`, and `land_color` is `neutral` or `closest`.
 - Other `[general]` fields are `nhours`, `anchor_time` (`HH:MM` in UTC), `width` (plain-text output only) and `plain`. `sort_mode` is one of `utc_offset_asc`, `utc_offset_desc`, `label_asc`, `label_desc` or `manual`.
 
 ### Upgrading from 0.4
@@ -244,7 +244,7 @@ The demo GIFs are recorded with [VHS](https://github.com/charmbracelet/vhs) from
 ```bash
 cargo build --release
 vhs tapes/demo.tape      # hero            -> assets/demo.gif
-vhs tapes/timeline.tape  # timeline view   -> assets/timeline.gif
+vhs tapes/timeline.tape  # main screen     -> assets/timeline.gif
 vhs tapes/map.tape       # world map       -> assets/map.gif
 vhs tapes/manage.tape    # zone management -> assets/manage.gif
 ```
@@ -265,11 +265,13 @@ This project was inspired by [zonetimeline](https://github.com/jvrsantacruz/zone
 
 City names, locations and populations come from [GeoNames](https://www.geonames.org/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The bundled list, `src/core/cities.txt`, is filtered and simplified from the original. Refresh it with `cargo xtask gen-cities`.
 
-The map feature bundles two public-domain datasets:
+Time zone borders come from [timezone-boundary-builder](https://github.com/evansiroky/timezone-boundary-builder), which contains information from [OpenStreetMap](https://www.openstreetmap.org/copyright). The bundled grid made from them, `src/tui/map/zone_grid.bin`, is available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Refresh it with `cargo xtask gen-zone-grid`.
 
-- Coastlines from [Natural Earth](https://www.naturalearthdata.com/) (`ne_110m_coastline`).
+The map also uses two public-domain datasets:
+
+- Land from [Natural Earth](https://www.naturalearthdata.com/) (`ne_50m_land`).
 - Per-zone coordinates from the [IANA time zone database](https://www.iana.org/time-zones) (`zone1970.tab`, `zone.tab` and `backward`).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) for the code. The bundled city list and time zone grid have their own licences, described above.

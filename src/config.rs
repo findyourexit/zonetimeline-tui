@@ -25,8 +25,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::Cli;
 use crate::config_edit;
-use crate::core::model::{DEFAULT_STEP_MINUTES, SessionConfig, SortMode, ViewMode};
-use crate::core::place::Place;
+use crate::core::model::{
+    BarColor, DEFAULT_STEP_MINUTES, LandColor, SessionConfig, SortMode, ViewMode,
+};
+use crate::core::place::{COLORS, Place};
 use crate::core::timezones::parse_zone;
 use crate::core::windows::{Weekdays, WorkWindow};
 
@@ -141,8 +143,12 @@ pub struct GeneralConfig {
     pub plain: bool,
     /// Row sort strategy.
     pub sort_mode: Option<SortMode>,
-    /// View the TUI opens in (`timeline` or `map`).
+    /// View the TUI opens in (`both`, `map` or `table`).
     pub default_view: Option<ViewMode>,
+    /// What bar colours stand for (`city` or `status`).
+    pub bar_color: Option<BarColor>,
+    /// Colour of land that matches no place (`neutral` or `closest`).
+    pub land_color: Option<LandColor>,
 }
 
 /// `[overlap]` section -- working hours for places without their own.
@@ -309,6 +315,11 @@ fn parse_config(raw: &str) -> Result<FileConfig> {
     }
     for place in file.home.iter().chain(&file.places) {
         parse_zone(&place.zone)?;
+        if let Some(color) = place.color
+            && !(1..=COLORS).contains(&color)
+        {
+            bail!("color must be between 1 and {COLORS}");
+        }
     }
     Ok(file)
 }
@@ -489,5 +500,7 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
         } else {
             general.default_view.unwrap_or_default()
         },
+        bar_color: general.bar_color.unwrap_or_default(),
+        land_color: general.land_color.unwrap_or_default(),
     })
 }

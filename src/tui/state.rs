@@ -40,7 +40,7 @@ pub struct AppState {
     pub modal: Option<Modal>,
     /// Row order on screen, as indices into `model.zones`.
     pub display_order: Vec<usize>,
-    /// Which top-level view is shown (timeline or world map).
+    /// What the main screen shows.
     pub view: ViewMode,
     /// Where edits are saved; `None` keeps them in memory.
     pub store: Option<Store>,
@@ -67,21 +67,27 @@ impl AppState {
     }
 
     /// Update the wall-clock time, rebuilding the model when a live minute passes.
-    pub fn refresh_now(&mut self, now_utc: Timestamp) -> Result<()> {
+    /// Returns whether a new minute has begun.
+    pub fn refresh_now(&mut self, now_utc: Timestamp) -> Result<bool> {
         let same_minute = self.now_utc.as_second() / 60 == now_utc.as_second() / 60;
         if same_minute {
-            return Ok(());
+            return Ok(false);
         }
         self.now_utc = now_utc;
         if self.pinned.is_none() {
             self.rebuild()?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The instant everything on screen describes.
     pub fn instant(&self) -> Timestamp {
         self.pinned.unwrap_or(self.now_utc)
+    }
+
+    /// Minutes of shoulder time on each side of a shift.
+    pub fn shoulder_minutes(&self) -> u16 {
+        self.session.shoulder_hours * 60
     }
 
     /// The place on the selected row.
@@ -99,9 +105,9 @@ impl AppState {
             .is_some_and(|home| same_place(home, &zone.place))
     }
 
-    /// Toggle between the timeline and world-map views.
-    pub fn toggle_view(&mut self) {
-        self.view = self.view.toggle();
+    /// Show the map and table, then the map alone, then the table alone.
+    pub fn cycle_view(&mut self) {
+        self.view = self.view.next();
         self.status = None;
     }
 
