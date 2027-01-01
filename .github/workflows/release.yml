@@ -203,7 +203,7 @@ jobs:
           cp "artifacts/ztl-${VERSION}-x86_64-unknown-linux-gnu/ztl" target/release/ztl
           chmod +x target/release/ztl
           # Each tape isolates config and forces truecolour internally.
-          for tape in tapes/demo.tape tapes/timeline.tape tapes/map.tape tapes/manage.tape; do
+          for tape in tapes/demo.tape tapes/timeline.tape tapes/map.tape tapes/manage.tape tapes/themes.tape; do
             vhs "$tape"
           done
 
@@ -221,7 +221,7 @@ jobs:
           sed -i "s/^## \[Unreleased\]/## [Unreleased]\n\n## [${VERSION}] - ${DATE}/" CHANGELOG.md
           git add CHANGELOG.md
           if [ "${{ steps.refresh_gifs.outcome }}" = "success" ]; then
-            git add assets/demo.gif assets/timeline.gif assets/map.gif assets/manage.gif
+            git add assets/demo.gif assets/timeline.gif assets/map.gif assets/manage.gif assets/themes.gif
           fi
           if git diff --cached --quiet; then
             exit 0

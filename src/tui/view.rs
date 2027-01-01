@@ -14,7 +14,7 @@ use jiff::tz::Offset;
 use jiff::{SignedDuration, Timestamp};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
@@ -24,7 +24,7 @@ use crate::core::windows::Availability;
 use crate::tui::map::locations::{Placement, locate_place};
 use crate::tui::map::solar::{self, SunDay};
 use crate::tui::map::viewport::rows_for_width;
-use crate::tui::palette::{Palette, Role};
+use crate::tui::palette::{Capability, Palette, Role};
 use crate::tui::state::AppState;
 
 /// Smallest terminal that anything is drawn in.
@@ -55,7 +55,14 @@ struct Screen {
 }
 
 impl Screen {
-    fn plan(area: Rect, view: ViewMode, places: u16, overlap: bool, windows: u16) -> Self {
+    fn plan(
+        area: Rect,
+        view: ViewMode,
+        places: u16,
+        overlap: bool,
+        windows: u16,
+        show_keys: bool,
+    ) -> Self {
         let Rect { width, height, .. } = area;
         let small = width < FULL_WIDTH || height < FULL_HEIGHT;
         let map_only = view == ViewMode::Map
@@ -64,7 +71,7 @@ impl Screen {
         let compact = small && !map_only;
 
         // The bottom lines go first on a short screen.
-        let keys_rows = u16::from(height >= 8);
+        let keys_rows = u16::from(show_keys && height >= 8);
         let details_rows = u16::from(height >= 6);
         let body = height - 1 - keys_rows - details_rows;
         let best_rows = windows.clamp(1, MAX_BEST_ROWS);
@@ -97,8 +104,11 @@ impl Screen {
         };
         let top = take(1).unwrap_or(area);
         let (map, table, best) = (take(map_rows), take(table_rows), take(best_rows));
-        // The last lines stay at the bottom; any spare rows are above them.
-        y = area.bottom() - keys_rows - details_rows;
+        // The last lines stay at the bottom; any spare rows are above them. Without
+        // the keys the screen is a printout, which needs no spare rows.
+        if show_keys {
+            y = area.bottom() - keys_rows - details_rows;
+        }
         let mut take = |rows: u16| {
             let part = Rect::new(area.x, y, width, rows);
             y += rows;
@@ -128,11 +138,13 @@ pub struct Targets {
     pub bars: Rect,
     /// Screen line and row of each place in the table.
     pub rows: Vec<(u16, usize)>,
+    /// Whether the terminal has the colours to show themes.
+    pub themed: bool,
 }
 
 /// Render the entire UI into `buffer`, with colours suited to the terminal.
 pub fn render_to_buffer(buffer: &mut Buffer, area: Rect, state: &AppState) -> Targets {
-    render_to_buffer_with_palette(buffer, area, state, &Palette::from_env())
+    render_to_buffer_with_palette(buffer, area, state, &Palette::from_env(state.session.theme))
 }
 
 /// Render the entire UI using an explicit [`Palette`].
@@ -142,7 +154,26 @@ pub fn render_to_buffer_with_palette(
     state: &AppState,
     palette: &Palette,
 ) -> Targets {
-    let mut targets = Targets::default();
+    let targets = draw(buffer, area, state, palette);
+    if let Some((text, background)) = palette.base() {
+        for position in area.positions() {
+            let cell = &mut buffer[position];
+            if cell.fg == Color::Reset {
+                cell.fg = text;
+            }
+            if cell.bg == Color::Reset {
+                cell.bg = background;
+            }
+        }
+    }
+    targets
+}
+
+fn draw(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) -> Targets {
+    let mut targets = Targets {
+        themed: palette.capability() == Capability::Truecolor,
+        ..Targets::default()
+    };
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         Paragraph::new("Window too small").render(area, buffer);
         return targets;
@@ -150,7 +181,7 @@ pub fn render_to_buffer_with_palette(
     let places = state.display_order.len() as u16;
     let windows = state.model.classified_windows().len() as u16;
     let overlap = table::has_overlap_row(state);
-    let screen = Screen::plan(area, state.view, places, overlap, windows);
+    let screen = Screen::plan(area, state.view, places, overlap, windows, state.show_keys);
 
     targets.chip = draw_top(buffer, screen.top, state, palette);
     targets.map = screen.map;

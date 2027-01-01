@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use jiff::Timestamp;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use zonetimeline_tui::core::model::ViewMode;
+use zonetimeline_tui::core::model::{ThemeName, ViewMode};
 use zonetimeline_tui::tui::input::Input;
 use zonetimeline_tui::tui::palette::{Capability, Palette};
 use zonetimeline_tui::tui::state::AppState;
@@ -473,5 +473,19 @@ fn clock_changes_open_scroll_and_close() {
             text.contains("London") && text.contains("Sun 25 Oct"),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn themes_switch_only_where_they_can_be_seen() {
+    let mut app = App::world();
+    app.keys("T");
+    assert_eq!(app.state.session.theme, ThemeName::Midnight);
+    assert!(app.text().contains("24-bit colour"), "{}", app.text());
+
+    for expected in ThemeName::ALL.iter().cycle().skip(1).take(7) {
+        app.input.targets.themed = true;
+        app.keys("T");
+        assert_eq!(app.state.session.theme, *expected);
     }
 }

@@ -337,11 +337,12 @@ fn draw_place(
 
 /// How a place's availability is worded and coloured.
 pub(super) fn status(availability: Availability) -> (&'static str, Role) {
-    match availability {
-        Availability::Core => ("core", Role::Good),
-        Availability::Shoulder => ("shoulder", Role::Caution),
-        Availability::Off => ("off", Role::Muted),
-    }
+    let role = match availability {
+        Availability::Core => Role::Good,
+        Availability::Shoulder => Role::Caution,
+        Availability::Off => Role::Muted,
+    };
+    (availability.name(), role)
 }
 
 /// The visible time range laid out over the bar's columns.

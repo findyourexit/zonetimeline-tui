@@ -45,6 +45,7 @@ iana-time-zone = "0.1"
 jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
 toml = "1"
 toml_edit = "0.25"

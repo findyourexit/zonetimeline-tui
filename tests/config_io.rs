@@ -617,3 +617,15 @@ fn presets_and_the_mouse_can_be_configured() {
     let error = format!("{:#}", load(&text("hours_presets = []")).unwrap_err());
     assert!(error.contains("hours_presets"), "{error}");
 }
+
+#[test]
+fn the_theme_comes_from_the_command_line_then_the_file() {
+    use zonetimeline_tui::core::model::ThemeName;
+    let file: FileConfig = toml::from_str("version = 2\n[general]\ntheme = \"nord\"").unwrap();
+    assert_eq!(
+        merge(&[], &FileConfig::default()).theme,
+        ThemeName::Midnight
+    );
+    assert_eq!(merge(&[], &file).theme, ThemeName::Nord);
+    assert_eq!(merge(&["--theme", "light"], &file).theme, ThemeName::Light);
+}

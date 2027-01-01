@@ -6,7 +6,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use tempfile::tempdir;
 use zonetimeline_tui::config::{ConfigSource, FileConfig, Store, load_file_config};
-use zonetimeline_tui::core::model::{ClockFormat, ComparisonModel, MapLabels, SortMode};
+use zonetimeline_tui::core::model::{ClockFormat, ComparisonModel, MapLabels, SortMode, ThemeName};
 use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::tui::state::AppState;
 use zonetimeline_tui::tui::view::render_to_buffer;
@@ -1206,11 +1206,13 @@ fn display_settings_are_saved_without_the_places() {
 
         state.toggle_clock();
         state.toggle_map_labels();
+        state.cycle_theme();
         state.cycle_night_shade();
         state.toggle_overlap_row();
         let saved = load(&path);
         assert_eq!(saved.general.clock, Some(ClockFormat::H12));
         assert_eq!(saved.general.map_labels, Some(MapLabels::Zone));
+        assert_eq!(saved.general.theme, Some(ThemeName::Light));
         assert_eq!(saved.general.night_shade, Some(0));
         assert_eq!(saved.general.overlap_row, Some(false));
         assert!(saved.places.is_empty(), "places given for this session");

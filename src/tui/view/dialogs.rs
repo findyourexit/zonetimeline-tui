@@ -57,6 +57,7 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
                 ("- / +", "Zoom the map out / in"),
                 ("Ctrl + arrows", "Move the map (or Alt)"),
                 ("0", "Reset both zooms"),
+                ("T", "Next theme"),
                 ("L", "Map labels: time or time zone"),
                 ("N", "Night shading on the map"),
                 ("O", "Show or hide the overlap row"),

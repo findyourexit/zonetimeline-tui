@@ -15,6 +15,8 @@ use crate::tui::view::Targets;
 
 /// Shown when a map key is pressed while there is no map.
 const NO_MAP: &str = "The map isn't on screen (press m, or enlarge the window)";
+/// Shown when the theme is changed where that makes no difference.
+const NO_THEMES: &str = "Themes need a terminal with 24-bit colour (COLORTERM=truecolor)";
 /// Share of the map that one key press moves it by.
 const PAN_SHARE: f64 = 0.125;
 
@@ -83,6 +85,9 @@ impl Input {
             KeyCode::Char('f') if alt => self.pan(state, 1.0, 0.0),
             KeyCode::Char('+' | '=') => self.zoom_map(state, true),
             KeyCode::Char('-' | '_') => self.zoom_map(state, false),
+            KeyCode::Char('T') if !self.targets.themed => {
+                state.status = Some(NO_THEMES.to_string());
+            }
             _ => return main_key(state, key),
         }
         false
@@ -289,6 +294,7 @@ fn main_key(state: &mut AppState, key: KeyEvent) -> bool {
         KeyCode::Enter => state.toggle_focus(),
         KeyCode::Esc => state.focus = false,
         KeyCode::Char('t') => state.toggle_clock(),
+        KeyCode::Char('T') => state.cycle_theme(),
         KeyCode::Char('L') => state.toggle_map_labels(),
         KeyCode::Char('N') => state.cycle_night_shade(),
         KeyCode::Char('O') => state.toggle_overlap_row(),

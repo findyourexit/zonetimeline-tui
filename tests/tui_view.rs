@@ -11,7 +11,9 @@ use jiff::civil::time;
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
-use zonetimeline_tui::core::model::{BarColor, ClockFormat, LandColor, MapLabels, ViewMode};
+use zonetimeline_tui::core::model::{
+    BarColor, ClockFormat, LandColor, MapLabels, ThemeName, ViewMode,
+};
 use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::tui::palette::{Capability, Palette, Role, rgb};
 use zonetimeline_tui::tui::state::AppState;
@@ -578,5 +580,48 @@ fn focus_shows_without_24_bit_colour() {
         assert!(!name(&state, "Sydney"));
         state.focus = true;
         assert!(name(&state, "Sydney") && !name(&state, "Los Angeles"));
+    }
+}
+
+#[test]
+fn a_chosen_theme_paints_every_cell() {
+    let draw_in = |state: &AppState, (w, h), theme| {
+        let area = Rect::new(0, 0, w, h);
+        let mut buffer = Buffer::empty(area);
+        let palette = Palette::themed(Capability::Truecolor, theme);
+        render_to_buffer_with_palette(&mut buffer, area, state, &palette);
+        buffer
+    };
+    let mut with_help = world_state();
+    with_help.open_help();
+    for theme in ThemeName::ALL {
+        for state in [&world_state(), &with_help] {
+            // The last is too small to show anything but a message.
+            for size in [(120, 40), (60, 12), (10, 2)] {
+                let buffer = draw_in(state, size, theme);
+                let unpainted = buffer
+                    .content
+                    .iter()
+                    .filter(|cell| cell.bg == Color::Reset || cell.fg == Color::Reset)
+                    .count();
+                let keeps_terminal_colours = theme == ThemeName::Midnight;
+                assert_eq!(unpainted > 0, keeps_terminal_colours, "{theme:?} {size:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn themes_change_nothing_without_24_bit_colour() {
+    let state = world_state();
+    let area = Rect::new(0, 0, 100, 30);
+    for capability in [Capability::Ansi16, Capability::Monochrome] {
+        let expected = draw(&state, 100, 30, capability);
+        for theme in ThemeName::ALL {
+            let mut buffer = Buffer::empty(area);
+            let palette = Palette::themed(capability, theme);
+            render_to_buffer_with_palette(&mut buffer, area, &state, &palette);
+            assert_eq!(buffer, expected, "{theme:?} in {capability:?}");
+        }
     }
 }
