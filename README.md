@@ -169,7 +169,7 @@ Press <kbd>A</kbd> for your alerts, then <kbd>n</kbd> to add one:
 
 Without a place, the selected one is meant. An alert shows a message in `ztl` until you press a key, rings the terminal's bell and shows a desktop notification. **Alerts only go off while `ztl` is open.** All but timers are saved.
 
-On Linux, desktop notifications need `notify-send`.
+Desktop notifications are only confirmed to work on macOS so far. They should also work on Windows, and on Linux with `notify-send` installed.
 
 ### The Ambient View
 
