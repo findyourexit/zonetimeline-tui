@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-01
+
 ### Added
 
 - **Themes.** <kbd>T</kbd> switches between `midnight`, `light`, `colorblind`, `nord`, `gruvbox`, `dracula` and `catppuccin`, and saves your choice. `--theme NAME` uses one for a single session. They need 24-bit colour.
