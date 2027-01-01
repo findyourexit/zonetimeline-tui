@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
 ### Added
 
 - **The mouse.** Click a place in the table or on the map to select it, and the bars to go to that time. Drag the bars to move through time, and scroll to zoom. Use `--no-mouse` or `mouse = false` to leave the mouse to the terminal, for selecting text.
