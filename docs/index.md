@@ -40,6 +40,7 @@
 
 | If you want to…                                 | Start here                                                     |
 |-------------------------------------------------|----------------------------------------------------------------|
+| See what has changed since 0.4                  | [What's New](whats-new.md)                                     |
 | Find a time that suits everyone                 | [The Main Screen](guide/main-screen.md#finding-a-time-to-meet) |
 | Add a city, or a person in one                  | [Places](guide/places.md)                                      |
 | See which trading floors are open               | [Stock exchanges](guide/places.md#stock-exchanges)             |

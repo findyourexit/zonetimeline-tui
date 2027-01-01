@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- [What's New](https://tomlarcher.com/zonetimeline-tui/whats-new/) covers everything since 0.4, and [Upgrading](https://tomlarcher.com/zonetimeline-tui/getting-started/#upgrading) explains why `brew upgrade` can skip `ztl` without saying so.
+
 ## [0.12.1] - 2027-01-01
 
 ### Changed

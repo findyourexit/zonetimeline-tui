@@ -20,6 +20,8 @@ See what time it is for everyone, on a map and in a table, and where your workin
   <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/demo.gif" alt="A world map above a table of places, each with its local time and working hours" width="800" />
 </p>
 
+**Used `ztl` before 2027?** See [what's new](https://tomlarcher.com/zonetimeline-tui/whats-new/) and [how to upgrade](https://tomlarcher.com/zonetimeline-tui/getting-started/#upgrading): `brew upgrade` may skip it without saying so.
+
 ## Features
 
 - **[Best times to meet](https://tomlarcher.com/zonetimeline-tui/guide/main-screen/#finding-a-time-to-meet)**, ranked, and a key to jump to the next one.
