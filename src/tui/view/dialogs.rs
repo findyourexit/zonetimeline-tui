@@ -120,15 +120,21 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
     let popup = centered_rect(area, 54, content_height);
     Clear.render(popup, buffer);
     Paragraph::new(lines)
-        .block(
-            Block::bordered()
-                .border_style(palette.style(Role::Border))
-                .title(Span::styled(" Help ", palette.style(Role::Heading)))
-                .title_bottom(
-                    Line::from(Span::styled(hint, palette.style(Role::Muted))).right_aligned(),
-                ),
-        )
+        .block(popup_block("Help", palette).title_bottom(
+            Line::from(Span::styled(hint, palette.style(Role::Muted))).right_aligned(),
+        ))
         .render(popup, buffer);
+}
+
+/// The frame every popup shares. The title has a style of its own, or it would
+/// take the faint one of the border.
+pub(super) fn popup_block(title: &str, palette: &Palette) -> Block<'static> {
+    Block::bordered()
+        .border_style(palette.style(Role::Border))
+        .title(Span::styled(
+            format!(" {title} "),
+            palette.style(Role::Heading),
+        ))
 }
 
 pub(super) fn render_modal(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
@@ -257,11 +263,7 @@ fn render_text_box(
             .map(|hint| Line::from(Span::styled(hint.as_str(), muted))),
     );
     Paragraph::new(lines)
-        .block(
-            Block::bordered()
-                .border_style(palette.style(Role::Border))
-                .title(title),
-        )
+        .block(popup_block(title, palette))
         .render(popup, buffer);
 }
 
@@ -297,9 +299,7 @@ fn render_alerts(
     let wanted = items.len().max(1) as u16 + 5;
     let popup = centered_rect(area, 60, wanted);
     Clear.render(popup, buffer);
-    let block = Block::bordered()
-        .border_style(palette.style(Role::Border))
-        .title(" Alerts ");
+    let block = popup_block("Alerts", palette);
     let inner = block.inner(popup);
     block.render(popup, buffer);
     let room = usize::from(inner.height).saturating_sub(3).max(1);
@@ -362,9 +362,7 @@ fn render_edit_window(
 
     let title = format!("Working hours: {}", state.model.zones[zone_index].label);
 
-    let block = Block::bordered()
-        .border_style(palette.style(Role::Border))
-        .title(title);
+    let block = popup_block(&title, palette);
     let inner = block.inner(popup);
     block.render(popup, buffer);
 
@@ -596,9 +594,7 @@ fn render_add_zone_picker(
     let popup = centered_rect(area, 64, popup_height);
     Clear.render(popup, buffer);
 
-    let block = Block::bordered()
-        .border_style(palette.style(Role::Border))
-        .title("Add Place");
+    let block = popup_block("Add Place", palette);
     let inner = block.inner(popup);
     block.render(popup, buffer);
 
