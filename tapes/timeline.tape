@@ -1,5 +1,5 @@
-# "The Timeline View" GIF (-> assets/timeline.gif): the 30-minute cursor and
-# the live At-cursor inspector, plus the ▼ now marker and best-window summary.
+# "The Main Screen" GIF (-> assets/timeline.gif): moving through time in quarter
+# hours, with the ▼ now marker and the best meeting windows.
 #
 # Regenerate from the repo root:
 #   cargo build --release && vhs tapes/timeline.tape
@@ -9,14 +9,14 @@ Output assets/timeline.gif
 Set Shell "bash"
 Set FontSize 16
 Set Width 1100
-Set Height 620
+Set Height 800
 Set Padding 15
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 55ms
 Set Framerate 24
 
 # Launch inside the hidden block so the GIF opens on the rendered TUI. (Force
-# truecolour; a parent-shell NO_COLOR would otherwise flatten the ribbons.)
+# truecolour; a parent-shell NO_COLOR would otherwise flatten the bars.)
 Hide
 Type `export PATH="$PWD/target/release:$PATH"`
 Enter
@@ -29,26 +29,20 @@ Enter
 Sleep 2s
 Show
 
-# Open on the rendered timeline for a beat before stepping the cursor.
+# Open on the main screen for a beat.
 Sleep 1.3s
 
-# Step the cursor slowly so the At-cursor inspector is readable.
-Right 1
-Sleep 1.3s
-Right 1
-Sleep 1.3s
-Right 1
-Sleep 1.3s
-Right 1
-Sleep 1.6s
+# Slowly, then quickly.
+Right@700ms 3
+Sleep 900ms
+Right@160ms 20
+Sleep 1.4s
 
-# Move the highlighted zone down the stack.
-Down 1
-Sleep 1.3s
-Down 1
-Sleep 1.6s
+# Move down the list.
+Down@1200ms 2
+Sleep 1.2s
 
-# Snap the cursor back to now (the ▼ marker).
+# Back to now (the ▼ marker).
 Type "n"
 Sleep 2.5s
 

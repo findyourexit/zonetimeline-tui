@@ -12,128 +12,6 @@ use zonetimeline_tui::tui::state::AppState;
 use zonetimeline_tui::tui::view::render_to_buffer;
 
 #[test]
-fn timeline_view_renders_grid_overlap_panels_and_cursor_details() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-
-    render_to_buffer(&mut buffer, area, &state);
-    let text = buffer
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-
-    assert!(text.contains("Zone Timeline"));
-    assert!(
-        text.contains("Best Windows"),
-        "should render Best Windows panel"
-    );
-    assert!(
-        text.contains("Cursor Position"),
-        "should render the cursor inspector panel"
-    );
-    assert!(text.contains("┌"), "should render box-drawing frame");
-}
-
-#[test]
-fn tiny_term_shows_resize_guard() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let area = Rect::new(0, 0, 60, 12);
-    let mut buffer = Buffer::empty(area);
-
-    render_to_buffer(&mut buffer, area, &state);
-    let text = buffer
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-
-    assert!(text.contains("Resize terminal"));
-    assert!(
-        text.contains("80x24"),
-        "should target 80x24 as absolute floor"
-    );
-}
-
-#[test]
-fn resize_guard_triggers_at_79_width() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-
-    let area = Rect::new(0, 0, 79, 30);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        text.contains("Resize terminal"),
-        "resize guard should trigger at width 79"
-    );
-}
-
-#[test]
-fn normal_mode_renders_at_exact_normal_minimum() {
-    let mut seed = support::fixture_session();
-    seed.nhours = Some(24);
-    seed.places = support::places(&["Europe/London", "America/New_York", "Asia/Tokyo"]);
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-
-    let (min_w, min_h) = zonetimeline_tui::tui::view::min_terminal_size(&state);
-
-    // Use at least 80x24 (the absolute floor) so the resize guard doesn't trigger
-    let w = min_w.max(80);
-    let h = min_h.max(24);
-    let area = Rect::new(0, 0, w, h);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(!text.contains("Resize terminal"));
-    assert!(text.contains("Zone Timeline"));
-    assert!(
-        text.contains("Core"),
-        "should render the legend header in normal mode"
-    );
-}
-
-#[test]
-fn resize_guard_message_shows_80x24_floor() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-
-    let area = Rect::new(0, 0, 79, 23);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        text.contains("80x24"),
-        "resize message should show 80x24 floor"
-    );
-}
-
-#[test]
-fn resize_guard_triggers_at_23_height() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-
-    let area = Rect::new(0, 0, 80, 23);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        text.contains("Resize terminal"),
-        "resize guard should trigger at height 23"
-    );
-}
-
-#[test]
 fn modal_text_entry_supports_submit_and_cancel() {
     let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
     let mut state = AppState::new(model, support::fixed_now());
@@ -418,22 +296,6 @@ fn picker_submit_fallback_to_raw_text_for_custom_offset() {
 }
 
 #[test]
-fn timeline_shows_all_hours_without_dot_placeholders() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        !text.contains(".."),
-        "buffer should not contain '..' placeholders, but found them"
-    );
-}
-
-#[test]
 fn picker_renders_without_panic_at_various_sizes() {
     let mut seed = support::fixture_session();
     seed.nhours = Some(24);
@@ -443,11 +305,7 @@ fn picker_renders_without_panic_at_various_sizes() {
     let mut state = AppState::new(model, support::fixed_now());
     state.open_add_zone();
 
-    let (min_w, min_h) = zonetimeline_tui::tui::view::min_terminal_size(&state);
-    // Use at least 80x24 (the absolute floor) for the normal-minimum test sizes
-    let w = min_w.max(80);
-    let h = min_h.max(24);
-    for (tw, th) in [(120, 36), (w, h), (w, h + 5), (80, 24)] {
+    for (tw, th) in [(120, 36), (80, 29), (80, 24), (60, 16)] {
         let area = Rect::new(0, 0, tw, th);
         let mut buffer = Buffer::empty(area);
         render_to_buffer(&mut buffer, area, &state);
@@ -457,73 +315,6 @@ fn picker_renders_without_panic_at_various_sizes() {
             "should render picker at {tw}x{th}"
         );
     }
-}
-
-#[test]
-fn timeline_now_marker_is_a_caret_not_a_text_row() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        text.contains('▼'),
-        "now should render as a ▼ caret on the timeline axis"
-    );
-    assert!(
-        !text.contains("NOW"),
-        "there should be no textual NOW row in the timeline"
-    );
-}
-
-#[test]
-fn timeline_marks_cursor_column() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    // The cursor column is marked with a diamond caret on the axis row.
-    assert!(
-        text.contains('◆'),
-        "should mark the cursor column with a caret"
-    );
-    // The panel border is still drawn.
-    assert!(text.contains('│'), "should have vertical edges");
-}
-
-#[test]
-fn timeline_frame_at_first_slot_does_not_panic() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-    // Move cursor to first slot
-    for _ in 0..50 {
-        state.step(-1);
-    }
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    // Just verify no panic occurred
-}
-
-#[test]
-fn timeline_frame_at_last_slot_does_not_panic() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-    // Move cursor to last slot
-    for _ in 0..50 {
-        state.step(1);
-    }
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    // Just verify no panic occurred
 }
 
 #[test]
@@ -612,22 +403,6 @@ fn cursor_follows_zone_when_sort_mode_changes() {
 }
 
 #[test]
-fn timeline_panel_title_is_zone_timeline() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        text.contains("Zone Timeline"),
-        "panel should be titled 'Zone Timeline', got: look for it in rendered text"
-    );
-}
-
-#[test]
 fn sort_indicator_shows_current_sort_mode() {
     let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
     let state = AppState::new(model, support::fixed_now());
@@ -640,278 +415,6 @@ fn sort_indicator_shows_current_sort_mode() {
     assert!(
         text.contains("sort:UTC+"),
         "should show the current sort mode in the controls bar"
-    );
-}
-
-#[test]
-fn working_windows_panel_shows_tier_labels() {
-    let mut seed = support::fixture_session();
-    seed.nhours = Some(24);
-    seed.anchor_time = Some(time(12, 0, 0, 0));
-    seed.shoulder_hours = 1;
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        text.contains("Best Windows"),
-        "panel title should be Best Windows"
-    );
-    // With default 09:00-17:00 windows, 1hr shoulder, London+NYC, there should be overlap
-    assert!(
-        text.contains("Ideal") || text.contains("Feasible"),
-        "should show at least one tier label in the panel"
-    );
-}
-
-#[test]
-fn working_windows_shows_times_for_selected_zone() {
-    let mut seed = support::fixture_session();
-    seed.nhours = Some(24);
-    seed.anchor_time = Some(time(12, 0, 0, 0));
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-
-    // Select first user zone (not UTC)
-    state.focus_down();
-    assert!(state.selected_zone > 0);
-
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        text.contains("Times shown for"),
-        "should show timezone reference line"
-    );
-}
-
-#[test]
-fn compute_controls_height_fits_one_line_at_120_width() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let height = zonetimeline_tui::tui::view::compute_controls_height(&state, 120);
-    assert_eq!(height, 1);
-}
-
-#[test]
-fn compute_controls_height_wraps_to_two_at_narrow_width() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    // The controls text is roughly 90-100 chars depending on anchor date.
-    // At width 80, the inner width (80) should still fit, but test with a smaller hypothetical.
-    // We need to find a width where the controls definitely wrap.
-    // The controls bar has ~95 chars of content. At width 80, it exceeds 80 -> wraps.
-    let height = zonetimeline_tui::tui::view::compute_controls_height(&state, 80);
-    // Controls bar has no border, so inner_width == terminal_width.
-    // At 80 cols with ~95 chars of content, it wraps to 2 lines.
-    assert_eq!(height, 2);
-}
-
-#[test]
-fn compute_header_height_single_zone_fits_one_line() {
-    // With 2 zones at width 120, the summary spans fit in one line.
-    // Expected: 1 content line + 2 borders = 3
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    // fixture_seed has 2 zones (Europe/London, America/New_York)
-    // At width 120, "London 13:30 (UTC+1)  |  New York 08:30 (UTC-4)" easily fits in one line
-    let height = zonetimeline_tui::tui::view::compute_header_height(&state, 120);
-    assert_eq!(height, 3, "1 content line + 2 borders");
-}
-
-#[test]
-fn dynamic_layout_header_is_three_rows_with_two_zones() {
-    // With 2 zones at width 120, header should be 3 rows (1 content + 2 border)
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-
-    // Row 0: top border of header
-    let row0 = (0..area.width)
-        .map(|x| buffer.cell((x, 0)).unwrap().symbol())
-        .collect::<String>();
-    assert!(
-        row0.contains("UTC"),
-        "Row 0 should be the header border with the clock title"
-    );
-
-    // Row 1: content line (zone summaries)
-    let row1 = (0..area.width)
-        .map(|x| buffer.cell((x, 1)).unwrap().symbol())
-        .collect::<String>();
-    assert!(
-        row1.contains("Core"),
-        "Row 1 should contain the availability legend"
-    );
-
-    // Row 2: bottom border of header
-    let row2 = (0..area.width)
-        .map(|x| buffer.cell((x, 2)).unwrap().symbol())
-        .collect::<String>();
-    // Bottom border contains horizontal line characters
-    assert!(row2.contains("─"), "Row 2 should be bottom border");
-
-    // Row 3: should be timeline section (top border of timeline)
-    let row3 = (0..area.width)
-        .map(|x| buffer.cell((x, 3)).unwrap().symbol())
-        .collect::<String>();
-    assert!(
-        row3.contains("Zone Timeline"),
-        "Row 3 should be timeline border"
-    );
-}
-
-#[test]
-fn header_suppresses_empty_status_line() {
-    // When state.status is None, the header should NOT render an empty second line
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-    assert!(
-        state.status.is_none(),
-        "fixture state should have no status"
-    );
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-
-    // Header is 3 rows (1 content + 2 borders). Row 1 has zone info, row 2 is bottom border.
-    // If status were rendered as empty line, it would push content or waste space.
-    // Verify row 2 is the bottom border (contains ─), not a blank content line.
-    let row2 = (0..area.width)
-        .map(|x| buffer.cell((x, 2)).unwrap().symbol())
-        .collect::<String>();
-    assert!(
-        row2.contains("─"),
-        "Row 2 should be bottom border when no status"
-    );
-}
-
-#[test]
-fn controls_bar_wraps_to_two_lines_at_narrow_width() {
-    // Use the default fixture (2 zones, 12 slots) whose normal minimum width
-    // is < 80. At 80 wide (with enough height), normal mode renders and controls wrap.
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-
-    let (min_w, _min_h) = zonetimeline_tui::tui::view::min_terminal_size(&state);
-    assert!(
-        min_w <= 80,
-        "default fixture min_w ({min_w}) should be <= 80 for this test"
-    );
-
-    // Render at 80 wide, 30 tall — above both 80x24 floor and normal minimum
-    let area = Rect::new(0, 0, 80, 30);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-
-    // At width 80, controls should wrap to 2 lines.
-    // The last 2 rows of the buffer should contain control text.
-    let last_row = area.height - 1;
-    let second_last_row = area.height - 2;
-
-    let row_last = (0..area.width)
-        .map(|x| buffer.cell((x, last_row)).unwrap().symbol())
-        .collect::<String>();
-    let row_second_last = (0..area.width)
-        .map(|x| buffer.cell((x, second_last_row)).unwrap().symbol())
-        .collect::<String>();
-
-    // Both rows should contain some control text
-    assert!(
-        row_second_last.contains("zones"),
-        "Second-to-last row should have controls: {row_second_last:?}"
-    );
-    assert!(
-        row_last.contains("help") || row_last.contains("quit") || row_last.contains("save"),
-        "Last row should have wrapped controls: {row_last:?}"
-    );
-}
-
-#[test]
-fn inspector_scrolls_to_follow_selected_zone() {
-    // Create a state with many zones, select the last one, verify it's visible
-    let zones: Vec<String> = vec![
-        "Europe/London",
-        "America/New_York",
-        "Asia/Tokyo",
-        "Australia/Sydney",
-        "Europe/Berlin",
-        "America/Los_Angeles",
-        "Asia/Shanghai",
-        "Europe/Paris",
-        "America/Chicago",
-        "Asia/Kolkata",
-        "Africa/Cairo",
-        "Pacific/Auckland",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect();
-
-    let zones: Vec<&str> = zones.iter().map(String::as_str).collect();
-    let mut seed = support::session_with(&zones);
-    seed.sort_mode = SortMode::Manual;
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-
-    // Select the last of the 12 places
-    for _ in 0..12 {
-        state.focus_down();
-    }
-    assert_eq!(state.selected_zone, 11);
-
-    let area = Rect::new(0, 0, 120, 36);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-
-    // Footer is at the bottom. The zones panel is the middle third of the footer.
-    // The selected zone (Pacific/Auckland) should be visible somewhere in the zones panel.
-    // The footer is a 10-row section. With 13 zones and 8 inner rows, Auckland (zone 13)
-    // is off-screen without scroll-follow.
-    //
-    // The Cursor inspector occupies the right half of the footer. Find its title
-    // row, then confirm the selected zone scrolled into view below it.
-    let col_start = area.width / 2;
-    let col_end = area.width;
-
-    let mut footer_start: u16 = 0;
-    for y in 0..area.height {
-        let row: String = (col_start..col_end)
-            .map(|x| buffer.cell((x, y)).unwrap().symbol())
-            .collect();
-        if row.contains("Cursor Position") {
-            footer_start = y;
-            break;
-        }
-    }
-    assert!(
-        footer_start > 0,
-        "should find the cursor inspector title row"
-    );
-
-    let mut found = false;
-    for y in (footer_start + 1)..area.height.min(footer_start + 10) {
-        let row: String = (col_start..col_end)
-            .map(|x| buffer.cell((x, y)).unwrap().symbol())
-            .collect();
-        if row.contains("Auckland") {
-            found = true;
-            break;
-        }
-    }
-    assert!(
-        found,
-        "selected zone 'Auckland' should be visible in the Cursor inspector after scroll-follow"
     );
 }
 
@@ -1338,155 +841,6 @@ fn edit_window_cancel_does_not_change_model() {
 }
 
 #[test]
-fn resize_guard_targets_80x24_as_absolute_floor() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-
-    let area = Rect::new(0, 0, 79, 24);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-    assert!(
-        text.contains("Resize terminal"),
-        "should show resize at 79x24"
-    );
-
-    let area = Rect::new(0, 0, 80, 23);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-    assert!(
-        text.contains("Resize terminal"),
-        "should show resize at 80x23"
-    );
-}
-
-#[test]
-fn renders_at_80x24_not_resize_guard() {
-    let mut seed = support::fixture_session();
-    seed.nhours = Some(24);
-    seed.places = support::places(&["Europe/London", "America/New_York", "Asia/Tokyo"]);
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-
-    let area = Rect::new(0, 0, 80, 24);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state);
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-
-    assert!(
-        !text.contains("Resize terminal"),
-        "80x24 should render the timeline, not the resize message"
-    );
-}
-
-#[test]
-fn single_zone_renders_at_80x24_floor() {
-    let mut seed = support::fixture_session();
-    seed.nhours = Some(24);
-    seed.places = support::places(&["Europe/London"]);
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let state = AppState::new(model, support::fixed_now());
-
-    let area = Rect::new(0, 0, 80, 24);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state); // should not panic
-
-    // At 80x24 the compact ribbon fits, so Normal mode renders with the full label.
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-    assert!(text.contains("Zone Timeline"));
-    assert!(
-        text.contains("London"),
-        "should show the zone label at the 80x24 floor, got: {text}"
-    );
-}
-
-#[test]
-fn many_zones_render_at_80x24() {
-    let zones: Vec<String> = vec![
-        "Europe/London",
-        "America/New_York",
-        "Asia/Tokyo",
-        "Australia/Sydney",
-        "Europe/Berlin",
-        "America/Los_Angeles",
-        "Asia/Shanghai",
-        "Europe/Paris",
-        "America/Chicago",
-        "Asia/Kolkata",
-        "Africa/Cairo",
-        "Pacific/Auckland",
-        "America/Denver",
-        "Europe/Moscow",
-        "Asia/Singapore",
-        "America/Sao_Paulo",
-        "Europe/Rome",
-        "Asia/Dubai",
-        "America/Phoenix",
-        "Europe/Istanbul",
-        "Asia/Bangkok",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect();
-
-    let zones: Vec<&str> = zones.iter().map(String::as_str).collect();
-    let mut seed = support::session_with(&zones);
-    seed.sort_mode = SortMode::Manual;
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-
-    // Select last zone
-    for _ in 0..21 {
-        state.focus_down();
-    }
-
-    let area = Rect::new(0, 0, 80, 24);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state); // should not panic
-
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-    assert!(text.contains("Zone Timeline"));
-}
-
-#[test]
-fn help_overlay_renders_at_80x24() {
-    let mut seed = support::fixture_session();
-    seed.nhours = Some(24);
-    seed.places = support::places(&["Europe/London", "America/New_York", "Asia/Tokyo"]);
-
-    let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-    state.show_help = true;
-
-    let area = Rect::new(0, 0, 80, 24);
-    let mut buffer = Buffer::empty(area);
-    render_to_buffer(&mut buffer, area, &state); // should not panic
-
-    let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-    // The help overlay should be visible on top of the timeline
-    assert!(
-        text.contains("Keybindings") || text.contains("help") || text.contains("scroll"),
-        "help overlay should render on top of the timeline"
-    );
-}
-
-#[test]
-fn toggle_view_flips_between_timeline_and_map() {
-    use zonetimeline_tui::core::model::ViewMode;
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-    assert_eq!(state.view, ViewMode::Timeline);
-    state.toggle_view();
-    assert_eq!(state.view, ViewMode::Map);
-    state.toggle_view();
-    assert_eq!(state.view, ViewMode::Timeline);
-}
-
-#[test]
 fn new_state_opens_in_configured_default_view() {
     use zonetimeline_tui::core::model::ViewMode;
     let mut seed = support::fixture_session();
@@ -1790,7 +1144,7 @@ fn edits_are_saved_as_they_happen() {
     let mut state = stored_state(&path, false);
 
     state.step(1);
-    state.toggle_view();
+    state.cycle_view();
     assert!(!path.exists(), "looking around saves nothing");
 
     state.add_place(Place::new("Asia/Tokyo")).unwrap();
@@ -1815,7 +1169,7 @@ fn command_line_places_are_saved_only_on_request() {
     assert!(!path.exists());
     assert!(state.status.as_ref().unwrap().contains("press s"));
 
-    state.toggle_view();
+    state.cycle_view();
     state.save().unwrap();
     assert_eq!(load(&path).places.len(), 3);
     assert_eq!(load(&path).general.default_view, Some(state.view));
@@ -1861,4 +1215,39 @@ fn dates_too_far_away_are_refused_without_moving() {
         rendered(&state);
         state.jump_to_now();
     }
+}
+
+#[test]
+fn the_view_key_cycles_through_all_three() {
+    use zonetimeline_tui::core::model::ViewMode::{Both, Map, Table};
+    let mut state = fixture_state();
+    let views: Vec<_> = (0..4)
+        .map(|_| {
+            let view = state.view;
+            state.cycle_view();
+            view
+        })
+        .collect();
+    assert_eq!(views, [Both, Map, Table, Both]);
+}
+
+#[test]
+fn places_keep_their_colour_as_others_come_and_go() {
+    let mut state = fixture_state();
+    let color_of = |state: &AppState, zone: &str| {
+        let places = &state.session.places;
+        places.iter().find(|p| p.zone == zone).unwrap().color
+    };
+    let new_york = color_of(&state, "America/New_York");
+    assert_ne!(new_york, color_of(&state, "Europe/London"));
+    state.add_place(Place::new("Asia/Tokyo")).unwrap();
+    let tokyo = color_of(&state, "Asia/Tokyo");
+    state.selected_zone = state
+        .display_order
+        .iter()
+        .position(|&index| state.session.places[index].zone == "Europe/London")
+        .unwrap();
+    state.remove_selected().unwrap();
+    assert_eq!(color_of(&state, "America/New_York"), new_york);
+    assert_eq!(color_of(&state, "Asia/Tokyo"), tokyo);
 }

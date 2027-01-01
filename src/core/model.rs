@@ -18,7 +18,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use serde::{Deserialize, Serialize};
 
-use super::place::Place;
+use super::place::{COLORS, Place};
 use super::timezones::{ZoneHandle, parse_zone};
 use super::windows::{Availability, Schedule, Weekdays, WorkWindow};
 
@@ -70,25 +70,51 @@ impl SortMode {
     }
 }
 
-/// Which top-level TUI screen is shown.
+/// What the main screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewMode {
-    /// The heat-ribbon timeline (default).
+    /// The map above the table (default). Before 0.7 the main view was `timeline`.
     #[default]
-    Timeline,
-    /// The world map.
+    #[serde(alias = "timeline")]
+    Both,
+    /// The world map alone.
     Map,
+    /// The table alone.
+    Table,
+}
+
+/// What the colour of a place's bar stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BarColor {
+    /// The place; brightness shows its working hours (default).
+    #[default]
+    City,
+    /// Working hours: green, amber and grey.
+    Status,
 }
 
 impl ViewMode {
-    /// Toggle between the timeline and the world map.
-    pub fn toggle(self) -> Self {
+    /// The next view in the cycle.
+    pub fn next(self) -> Self {
         match self {
-            Self::Timeline => Self::Map,
-            Self::Map => Self::Timeline,
+            Self::Both => Self::Map,
+            Self::Map => Self::Table,
+            Self::Table => Self::Both,
         }
     }
+}
+
+/// The colour of land where clocks match no place on the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LandColor {
+    /// Grey, so that a colour always means the same time as that place (default).
+    #[default]
+    Neutral,
+    /// That of the place closest in time, dimmed.
+    Closest,
 }
 
 /// Everything that defines a session: the places being compared and how to show
@@ -117,8 +143,12 @@ pub struct SessionConfig {
     pub step_minutes: u16,
     /// Current row sort order.
     pub sort_mode: SortMode,
-    /// Which view the TUI opens in (timeline or map).
+    /// Which view the TUI opens in.
     pub default_view: ViewMode,
+    /// What bar colours stand for.
+    pub bar_color: BarColor,
+    /// How to colour land that matches no place.
+    pub land_color: LandColor,
 }
 
 impl Default for SessionConfig {
@@ -136,6 +166,8 @@ impl Default for SessionConfig {
             step_minutes: DEFAULT_STEP_MINUTES,
             sort_mode: SortMode::default(),
             default_view: ViewMode::default(),
+            bar_color: BarColor::default(),
+            land_color: LandColor::default(),
         }
     }
 }
@@ -163,6 +195,11 @@ pub struct ResolvedZone {
 }
 
 impl ResolvedZone {
+    /// The colour that stands for this place, from 1.
+    pub fn color(&self) -> u8 {
+        self.place.color.unwrap_or(1)
+    }
+
     /// How reachable this place is at `instant`.
     pub fn availability(&self, instant: Timestamp, shoulder_minutes: u16) -> Availability {
         self.schedule
@@ -315,8 +352,24 @@ fn resolve_places(session: &mut SessionConfig) -> Result<Vec<ResolvedZone>> {
             place: place.clone(),
         });
     }
+    choose_colors(&mut zones);
     session.places = zones.iter().map(|zone| zone.place.clone()).collect();
     Ok(zones)
+}
+
+/// Give places without a colour the least used one, so the first ten all differ.
+fn choose_colors(zones: &mut [ResolvedZone]) {
+    let mut uses = [0usize; COLORS as usize];
+    for color in zones.iter().filter_map(|zone| zone.place.color) {
+        uses[usize::from(color - 1) % uses.len()] += 1;
+    }
+    for zone in zones.iter_mut().filter(|zone| zone.place.color.is_none()) {
+        let least_used = (1..=COLORS)
+            .min_by_key(|&color| uses[usize::from(color - 1)])
+            .unwrap_or(1);
+        uses[usize::from(least_used - 1)] += 1;
+        zone.place.color = Some(least_used);
+    }
 }
 
 /// Count how many of `zones` have `instant` inside their core work window

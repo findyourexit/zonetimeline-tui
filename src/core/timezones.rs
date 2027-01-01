@@ -119,6 +119,30 @@ impl ZoneHandle {
         self.offset(instant).seconds()
     }
 
+    /// Short name of the time in use at `instant`, such as `EST`. `None` where there
+    /// is only a number.
+    pub fn abbreviation(&self, instant: Timestamp) -> Option<String> {
+        match self {
+            Self::Named(tz) => Some(tz.to_offset_info(instant).abbreviation().to_string())
+                .filter(|name| name.starts_with(char::is_alphabetic)),
+            Self::Fixed(offset) => (*offset == Offset::UTC).then(|| "UTC".to_string()),
+        }
+    }
+
+    /// The next time clocks here change after `instant`, and the UTC offset in
+    /// seconds from then on.
+    pub fn next_change(&self, instant: Timestamp) -> Option<(Timestamp, i32)> {
+        let Self::Named(tz) = self else {
+            return None;
+        };
+        let current = self.utc_offset_seconds(instant);
+        // Some transitions only rename the time, so look a few ahead.
+        tz.following(instant)
+            .take(4)
+            .map(|change| (change.timestamp(), change.offset().seconds()))
+            .find(|(_, offset)| *offset != current)
+    }
+
     fn offset(&self, instant: Timestamp) -> Offset {
         match self {
             Self::Named(tz) => tz.to_offset(instant),
@@ -328,5 +352,23 @@ mod tests {
                 "{zone} {instant}"
             );
         }
+    }
+
+    #[test]
+    fn abbreviations_and_clock_changes_follow_the_season() {
+        let winter: Timestamp = "2027-01-15T12:00:00Z".parse().unwrap();
+        let summer: Timestamp = "2027-07-15T12:00:00Z".parse().unwrap();
+        let zone = |name| parse_zone(name).unwrap();
+        let london = zone("Europe/London");
+        assert_eq!(london.abbreviation(winter).as_deref(), Some("GMT"));
+        assert_eq!(london.abbreviation(summer).as_deref(), Some("BST"));
+        assert_eq!(zone("Asia/Dubai").abbreviation(winter), None); // only `+04`
+        assert_eq!(zone("UTC").abbreviation(winter).as_deref(), Some("UTC"));
+        assert_eq!(zone("UTC+5:30").abbreviation(winter), None);
+
+        let spring = "2027-03-28T01:00:00Z".parse().unwrap();
+        assert_eq!(london.next_change(winter), Some((spring, 3600)));
+        assert_eq!(zone("Asia/Tokyo").next_change(winter), None);
+        assert_eq!(zone("UTC").next_change(winter), None);
     }
 }

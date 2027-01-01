@@ -10,8 +10,14 @@ use jiff::Timestamp;
 
 use crate::core::model::ResolvedZone;
 use crate::core::timezones::ZoneHandle;
-use crate::tui::map::projection::wrap_lon;
 use crate::tui::map::zone_coords::ZONE_COORDS;
+
+/// Normalize a longitude into `[-180, 180)`.
+pub fn wrap_lon(lon: f64) -> f64 {
+    let wrapped = (lon + 180.0).rem_euclid(360.0) - 180.0;
+    // `rem_euclid` can round up to exactly 360 for tiny negative input.
+    if wrapped >= 180.0 { -180.0 } else { wrapped }
+}
 
 /// How a zone's map position was derived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

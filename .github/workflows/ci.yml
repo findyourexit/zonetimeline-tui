@@ -131,7 +131,7 @@ jobs:
 
       - name: Check for drift
         run: |
-          git diff --exit-code -- src/tui/map/coastline.rs src/tui/map/zone_coords.rs \
+          git diff --exit-code -- src/tui/map/zone_coords.rs \
             || { echo "::error::Vendored map data is stale. Run 'cargo xtask gen-map-data' and commit the result."; exit 1; }
 
       # The border data is a large download, so only check it when it can have changed.

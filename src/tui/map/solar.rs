@@ -6,11 +6,11 @@
 //! series — accurate to a fraction of a degree, far finer than one map cell,
 //! and dependency-free.
 
-use jiff::Timestamp;
 use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 use std::f64::consts::PI;
 
-use crate::tui::map::projection::wrap_lon;
+use crate::tui::map::locations::wrap_lon;
 
 /// The subsolar point for an instant: the latitude/longitude (degrees) at which
 /// the sun is at the zenith.
@@ -70,6 +70,42 @@ pub fn is_night(sun: &SunPosition, lat: f64, lon: f64) -> bool {
     zenith_cos(sun, lat, lon) < 0.0
 }
 
+/// How light it is, from 0 (night) to 1 (day), fading over twilight.
+pub fn daylight(sun: &SunPosition, lat: f64, lon: f64) -> f64 {
+    let t = ((zenith_cos(sun, lat, lon) + 0.1) / 0.2).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// What the sun does on one day at one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SunDay {
+    /// Times of sunrise and sunset, good to a couple of minutes.
+    RisesAndSets(Timestamp, Timestamp),
+    AlwaysUp,
+    AlwaysDown,
+}
+
+/// Sunrise and sunset on the local day whose middle is near `noon`.
+pub fn sun_day(noon: Timestamp, lat: f64, lon: f64) -> SunDay {
+    /// Altitude of the sun's centre when its edge touches the horizon.
+    const HORIZON: f64 = -0.833;
+    const SECONDS_PER_DEGREE: f64 = 240.0;
+    let sun = subsolar(noon);
+    let (lat, declination) = (lat.to_radians(), sun.lat.to_radians());
+    let cos_half_day = (HORIZON.to_radians().sin() - lat.sin() * declination.sin())
+        / (lat.cos() * declination.cos());
+    if cos_half_day <= -1.0 {
+        return SunDay::AlwaysUp;
+    }
+    if cos_half_day >= 1.0 {
+        return SunDay::AlwaysDown;
+    }
+    let highest = wrap_lon(sun.lon - lon) * SECONDS_PER_DEGREE;
+    let half_day = cos_half_day.acos().to_degrees() * SECONDS_PER_DEGREE;
+    let at = |seconds: f64| noon + SignedDuration::from_secs(seconds as i64);
+    SunDay::RisesAndSets(at(highest - half_day), at(highest + half_day))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +150,45 @@ mod tests {
         // right at sunrise/sunset — zenith cosine near zero.
         let c = zenith_cos(&sun, 0.0, sun.lon + 90.0);
         assert!(c.abs() < 0.15, "expected near-terminator, got {c}");
+    }
+
+    #[test]
+    fn sunrise_and_sunset_match_published_times() {
+        let minutes_off = |got: Timestamp, expected: &str| {
+            let expected: Timestamp = expected.parse().unwrap();
+            got.duration_since(expected).as_mins().abs()
+        };
+        for (noon, lat, lon, rise, set) in [
+            // London, 21 June 2026: 04:43 and 21:21 BST.
+            (
+                at(2026, 6, 21, 11),
+                51.51,
+                -0.13,
+                "2026-06-21T03:43:00Z",
+                "2026-06-21T20:21:00Z",
+            ),
+            // Sydney, 21 December 2026: 05:41 and 20:05 AEDT.
+            (
+                at(2026, 12, 21, 1),
+                -33.87,
+                151.21,
+                "2026-12-20T18:41:00Z",
+                "2026-12-21T09:05:00Z",
+            ),
+        ] {
+            let SunDay::RisesAndSets(sunrise, sunset) = sun_day(noon, lat, lon) else {
+                panic!("the sun rises at {lat}");
+            };
+            assert!(
+                minutes_off(sunrise, rise) <= 3,
+                "{sunrise} is not near {rise}"
+            );
+            assert!(minutes_off(sunset, set) <= 3, "{sunset} is not near {set}");
+        }
+        assert_eq!(sun_day(at(2026, 6, 21, 11), 69.65, 18.96), SunDay::AlwaysUp);
+        assert_eq!(
+            sun_day(at(2026, 12, 21, 11), 69.65, 18.96),
+            SunDay::AlwaysDown
+        );
     }
 }

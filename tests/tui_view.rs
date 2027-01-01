@@ -1,26 +1,32 @@
-//! Rendering tests for the heat-ribbon timeline view.
+//! Rendering tests for the main screen.
 //!
-//! Layout/structure is locked with `insta` symbol snapshots (palette-agnostic,
-//! deterministic via an explicit anchor); colour wiring that snapshots can't
-//! see is asserted directly against an injected truecolor palette.
+//! Snapshots lock what is drawn and where, in monochrome so they don't depend on
+//! the environment. What colours mean is asserted directly.
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use jiff::civil::time;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
-use zonetimeline_tui::core::model::ViewMode;
-use zonetimeline_tui::tui::palette::{Capability, Palette, Role};
+use ratatui::style::Color;
+use zonetimeline_tui::core::model::{BarColor, LandColor, ViewMode};
+use zonetimeline_tui::core::place::Place;
+use zonetimeline_tui::tui::palette::{Capability, Palette, Role, rgb};
 use zonetimeline_tui::tui::state::AppState;
 use zonetimeline_tui::tui::view::render_to_buffer_with_palette;
 
-/// A deterministic 6-zone, globe-spanning state with an explicit anchor (so no
-/// live "now" leaks into the render).
-fn fixed_state(nhours: u16) -> AppState {
-    let mut seed = support::fixture_session();
-    seed.nhours = Some(nhours);
-    seed.anchor_time = Some(time(12, 0, 0, 0));
-    seed.places = support::places(&[
+const CAPABILITIES: [Capability; 3] = [
+    Capability::Truecolor,
+    Capability::Ansi16,
+    Capability::Monochrome,
+];
+const VIEWS: [ViewMode; 3] = [ViewMode::Both, ViewMode::Map, ViewMode::Table];
+
+/// Six places around the world at 12:00 UTC on Wednesday 1 April 2026.
+fn world_state() -> AppState {
+    let mut session = support::session_with(&[
         "America/Los_Angeles",
         "America/New_York",
         "Europe/London",
@@ -28,431 +34,356 @@ fn fixed_state(nhours: u16) -> AppState {
         "Asia/Kolkata",
         "Australia/Sydney",
     ]);
-    support::state_at(seed, support::fixed_now())
+    session.anchor_time = Some(time(12, 0, 0, 0));
+    support::state_at(session, support::fixed_now())
 }
 
-/// Render into a fixed buffer and return the symbol grid.
-///
-/// Pinned to the monochrome palette so the structural snapshot is deterministic
-/// across environments and renders the ribbon *shape* via shade characters
-/// (█/▓/░); colour wiring is asserted separately against a truecolor palette.
-fn render_symbols(state: &AppState, w: u16, h: u16) -> String {
+fn draw(state: &AppState, w: u16, h: u16, capability: Capability) -> Buffer {
     let area = Rect::new(0, 0, w, h);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, state, &Palette::new(Capability::Monochrome));
-    let mut out = String::new();
-    for y in 0..h {
-        for x in 0..w {
-            out.push_str(buf.cell((x, y)).unwrap().symbol());
-        }
-        out.push('\n');
-    }
-    out
+    let mut buffer = Buffer::empty(area);
+    render_to_buffer_with_palette(&mut buffer, area, state, &Palette::new(capability));
+    buffer
 }
 
-#[test]
-fn normal_layout_snapshot() {
-    let state = fixed_state(24);
-    insta::assert_snapshot!(render_symbols(&state, 120, 28));
+fn rows(buffer: &Buffer) -> Vec<String> {
+    buffer
+        .content
+        .chunks(buffer.area.width.into())
+        .map(|row| row.iter().map(Cell::symbol).collect())
+        .collect()
 }
 
-#[test]
-fn ribbon_core_cell_uses_palette_bg_in_truecolor() {
-    // Over a 24h window, at least one globe-spanning zone is in core hours, so
-    // the ribbon must contain at least one cell painted with the core bg colour.
-    let state = fixed_state(24);
-    let area = Rect::new(0, 0, 120, 28);
-    let mut buf = Buffer::empty(area);
-    let palette = Palette::new(Capability::Truecolor);
-    render_to_buffer_with_palette(&mut buf, area, &state, &palette);
-
-    let core_bg = palette.style(Role::Core).bg.expect("core role has a bg");
-    let found =
-        (0..area.width).any(|x| (0..area.height).any(|y| buf.cell((x, y)).unwrap().bg == core_bg));
-    assert!(found, "expected at least one core-coloured ribbon cell");
+fn text(state: &AppState, w: u16, h: u16) -> String {
+    rows(&draw(state, w, h, Capability::Monochrome)).join("\n")
 }
 
-#[test]
-fn narrow_layout_snapshot() {
-    // A 36-hour timeline at the 80-column floor: the ribbon scales down (more
-    // time per column, half-blocks for sub-column boundaries).
-    let state = fixed_state(36);
-    insta::assert_snapshot!(render_symbols(&state, 80, 28));
+fn is_land(cell: &Cell) -> bool {
+    ("\u{2801}"..="\u{28ff}").contains(&cell.symbol())
 }
 
-#[test]
-fn wide_layout_snapshot() {
-    // A 24-hour timeline on a wide pane: the ribbon stretches to fill the width.
-    let state = fixed_state(24);
-    insta::assert_snapshot!(render_symbols(&state, 200, 30));
-}
-
-#[test]
-fn ribbon_fills_full_width() {
-    // The ribbon must stretch across the pane, not sit at a fixed ~2-char/hour
-    // width: on a 200-col pane a far-right column still carries a ribbon fill.
-    let state = fixed_state(24);
-    let area = Rect::new(0, 0, 200, 30);
-    let mut buf = Buffer::empty(area);
-    let palette = Palette::new(Capability::Truecolor);
-    render_to_buffer_with_palette(&mut buf, area, &state, &palette);
-
-    let fills = [
-        palette.style(Role::Core).bg,
-        palette.style(Role::Shoulder).bg,
-        palette.style(Role::Off).bg,
-    ];
-    let x = area.width - 4; // near the right edge, inside the border
-    let has_fill = (0..area.height).any(|y| fills.contains(&Some(buf.cell((x, y)).unwrap().bg)));
-    assert!(
-        has_fill,
-        "ribbon should fill to the right edge of a wide pane"
-    );
-}
-
-#[test]
-fn renders_in_monochrome_without_panic() {
-    let state = fixed_state(24);
-    let area = Rect::new(0, 0, 120, 28);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(
-        &mut buf,
-        area,
-        &state,
-        &Palette::new(Capability::Monochrome),
-    );
-    let text: String = (0..area.height)
-        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
-        .map(|(x, y)| buf.cell((x, y)).unwrap().symbol().to_string())
-        .collect();
-    assert!(text.contains("Zone Timeline"));
-    assert!(
-        ['█', '▓', '▒', '░'].iter().any(|c| text.contains(*c)),
-        "monochrome ribbons should use shade characters"
-    );
-}
-
-#[test]
-fn renders_in_ansi16_without_panic() {
-    let state = fixed_state(24);
-    let area = Rect::new(0, 0, 120, 28);
-    let mut buf = Buffer::empty(area);
-    let palette = Palette::new(Capability::Ansi16);
-    render_to_buffer_with_palette(&mut buf, area, &state, &palette);
-    let core_bg = palette.style(Role::Core).bg.expect("core role has a bg");
-    let found =
-        (0..area.width).any(|x| (0..area.height).any(|y| buf.cell((x, y)).unwrap().bg == core_bg));
-    assert!(
-        found,
-        "ansi16 ribbons should paint core cells with the named green bg"
-    );
-}
-
-/// Symbols of each rendered row for a given palette (whole buffer, one row per
-/// string) — used to assert glyph-level behaviour the mono snapshot can't see.
-fn rendered_rows(cap: Capability, w: u16, h: u16) -> Vec<String> {
-    let state = fixed_state(24);
-    let area = Rect::new(0, 0, w, h);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, &state, &Palette::new(cap));
-    (0..h)
-        .map(|y| (0..w).map(|x| buf.cell((x, y)).unwrap().symbol()).collect())
+/// Colours of the land on a map-only screen.
+fn land_colors(state: &AppState) -> BTreeSet<String> {
+    let mut state = state.clone();
+    state.view = ViewMode::Map;
+    draw(&state, 120, 30, Capability::Ansi16)
+        .content
+        .iter()
+        .filter(|cell| is_land(cell))
+        .map(|cell| cell.fg.to_string())
         .collect()
 }
 
 #[test]
-fn truecolor_ribbon_blends_across_boundaries() {
-    use ratatui::style::Color;
-    let state = fixed_state(24);
-    let area = Rect::new(0, 0, 120, 28);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, &state, &Palette::new(Capability::Truecolor));
+fn main_screen_snapshot() {
+    insta::assert_snapshot!(text(&world_state(), 120, 40));
+}
 
-    // Ribbons are flat colour fills — never half/eighth-block glyphs.
-    let mut syms = String::new();
-    for y in 0..area.height {
-        for x in 0..area.width {
-            syms.push_str(buf.cell((x, y)).unwrap().symbol());
-        }
-    }
-    for g in ['▀', '▄', '▏', '▎', '▍', '▌', '▋', '▊', '▉'] {
-        assert!(!syms.contains(g), "ribbon must not use block glyph {g:?}");
-    }
+#[test]
+fn standard_terminal_snapshot() {
+    insta::assert_snapshot!(text(&world_state(), 80, 24));
+}
 
-    // A coverage blend yields many intermediate background colours — far more
-    // than the handful of pure state/reference fills — i.e. a real gradient.
-    let mut bgs = std::collections::BTreeSet::new();
-    for y in 0..area.height {
-        for x in 0..area.width {
-            if let Color::Rgb(r, g, b) = buf.cell((x, y)).unwrap().bg {
-                bgs.insert((r, g, b));
+#[test]
+fn compact_snapshot() {
+    insta::assert_snapshot!(text(&world_state(), 60, 16));
+}
+
+#[test]
+fn every_size_view_and_palette_renders() {
+    let mut crowded = world_state();
+    for zone in [
+        "Asia/Tokyo",
+        "Asia/Dubai",
+        "UTC",
+        "Pacific/Apia",
+        "UTC+5:45",
+    ] {
+        crowded.add_place(Place::new(zone)).unwrap();
+    }
+    let alone = support::state_at(support::session_with(&["UTC"]), support::fixed_now());
+    for mut state in [crowded, alone] {
+        for view in VIEWS {
+            state.view = view;
+            for w in [1, 24, 41, 75, 76, 200] {
+                for h in [1, 4, 5, 6, 8, 10, 13, 17, 24, 60] {
+                    for capability in CAPABILITIES {
+                        draw(&state, w, h, capability);
+                    }
+                }
             }
         }
     }
-    assert!(
-        bgs.len() > 8,
-        "expected many blended ribbon fills (a gradient), got {}",
-        bgs.len()
-    );
 }
 
 #[test]
-fn overlap_strip_is_a_braille_histogram() {
-    let rows = rendered_rows(Capability::Truecolor, 120, 28);
-    let overlap = rows
-        .iter()
-        .find(|r| r.contains("Overlap"))
-        .expect("overlap row present");
-    // Dot height encodes reach, so a globe-spanning day must show >1 height.
-    let heights: std::collections::BTreeSet<char> = overlap
-        .chars()
-        .filter(|c| ('\u{2800}'..='\u{28ff}').contains(c))
-        .collect();
-    assert!(
-        heights.len() >= 2,
-        "braille overlap histogram should vary in dot height, got {heights:?}"
-    );
+fn each_view_shows_its_own_parts() {
+    let mut state = world_state();
+    let mut parts = |view| {
+        state.view = view;
+        let buffer = draw(&state, 120, 40, Capability::Monochrome);
+        let has_map = buffer.content[120..].iter().filter(|c| is_land(c)).count() > 300;
+        (has_map, rows(&buffer).join("").contains("vs home"))
+    };
+    assert_eq!(parts(ViewMode::Both), (true, true));
+    assert_eq!(parts(ViewMode::Map), (true, false));
+    assert_eq!(parts(ViewMode::Table), (false, true));
 }
 
-/// Assert no cell carries a fg/bg colour: monochrome conveys everything through
-/// shade characters and modifiers (bold/dim/reverse) only, honouring NO_COLOR.
-fn assert_no_colour(state: &AppState, w: u16, h: u16) {
-    use ratatui::style::Color;
-    let area = Rect::new(0, 0, w, h);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, state, &Palette::new(Capability::Monochrome));
-    for y in 0..area.height {
-        for x in 0..area.width {
-            let cell = buf.cell((x, y)).unwrap();
-            assert_eq!(
-                cell.fg,
-                Color::Reset,
-                "cell ({x},{y}) {:?} set a fg in monochrome",
-                cell.symbol()
-            );
-            assert_eq!(
-                cell.bg,
-                Color::Reset,
-                "cell ({x},{y}) {:?} set a bg in monochrome",
-                cell.symbol()
+#[test]
+fn the_selected_place_stays_in_view_at_every_size() {
+    let zones = [
+        "Europe/London",
+        "America/New_York",
+        "Asia/Tokyo",
+        "Australia/Sydney",
+        "Europe/Berlin",
+        "America/Chicago",
+        "Asia/Kolkata",
+        "Africa/Cairo",
+        "America/Denver",
+        "Asia/Singapore",
+        "America/Sao_Paulo",
+        "Pacific/Auckland",
+    ];
+    let mut state = support::state_at(support::session_with(&zones), support::fixed_now());
+    for row in 0..zones.len() {
+        state.selected_zone = row;
+        for (w, h) in [(120, 40), (80, 24), (60, 16), (40, 8), (24, 4)] {
+            let screen = text(&state, w, h);
+            let line = screen.lines().skip(1).find(|line| line.contains('▸'));
+            let name = &state.selected_place().unwrap().label;
+            let start: String = name.chars().take(6).collect();
+            assert!(
+                line.is_some_and(|l| l.contains(&start)),
+                "{name} at {w}x{h}"
             );
         }
     }
 }
 
 #[test]
-fn monochrome_render_emits_no_colour() {
-    // The palette is the single owner of colour: the entire base render (header,
-    // ribbon, footer, controls) must be colour-free in monochrome.
-    assert_no_colour(&fixed_state(24), 120, 28);
+fn messages_show_in_every_view_and_size() {
+    let mut state = world_state();
+    state.status = Some("already on the list".to_string());
+    for view in VIEWS {
+        state.view = view;
+        for (w, h) in [(120, 40), (80, 24), (60, 16), (40, 5)] {
+            assert!(
+                text(&state, w, h).contains("already on the list"),
+                "{w}x{h}"
+            );
+        }
+    }
 }
 
 #[test]
-fn monochrome_overlays_emit_no_colour() {
-    // The help overlay and both modals route through the palette too, so they
-    // must render colour-free in monochrome as well.
-    let mut help = fixed_state(24);
-    help.show_help = true;
-    assert_no_colour(&help, 120, 28);
-
-    let mut add = fixed_state(24);
-    add.open_add_zone();
-    assert_no_colour(&add, 120, 28);
-
-    let mut edit = fixed_state(24);
-    edit.selected_zone = 1;
-    edit.open_edit_window();
-    assert_no_colour(&edit, 120, 28);
-}
-
-// ============================ World map view =============================
-//
-// The braille coastline is projected with trig, whose last-ULP results can
-// differ across platforms and shift a dot into a neighbouring cell — so a
-// pixel-exact snapshot would be flaky in CI. These tests assert the render's
-// observable contract instead: the frame, a marker per zone, the day/night
-// terminator, availability colour wiring, and monochrome colour-safety.
-
-/// The 6-zone fixed state, switched to the map view.
-fn fixed_map_state() -> AppState {
-    let mut state = fixed_state(24);
-    state.view = ViewMode::Map;
-    state
-}
-
-/// Render the map view for a palette and return one string per row.
-fn map_rows(cap: Capability, w: u16, h: u16) -> Vec<String> {
-    let state = fixed_map_state();
-    let area = Rect::new(0, 0, w, h);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, &state, &Palette::new(cap));
-    (0..h)
-        .map(|y| (0..w).map(|x| buf.cell((x, y)).unwrap().symbol()).collect())
-        .collect()
+fn a_different_day_is_marked() {
+    let mut state = world_state(); // 23:00 in Sydney
+    assert!(text(&state, 120, 40).contains("Wed 23:00"));
+    state.shift_hours(2);
+    assert!(text(&state, 120, 40).contains("Thu 01:00"));
+    assert!(text(&state, 60, 16).contains("01:00 +1"));
 }
 
 #[test]
-fn map_view_draws_frame_markers_and_coastline() {
-    let all = map_rows(Capability::Truecolor, 120, 28).join("\n");
-    assert!(all.contains("World Map"), "map frame title present");
-    assert!(all.contains('◉'), "selected zone uses the highlight marker");
-    let markers = all
-        .chars()
-        .filter(|&c| matches!(c, '●' | '○' | '◉'))
-        .count();
+fn live_and_pinned_times_are_marked() {
+    let mut state = support::state_at(support::fixture_session(), support::fixed_now());
+    let live = text(&state, 120, 40);
+    assert!(live.contains("● Live") && live.contains('▼') && !live.contains('◆'));
+    state.shift_hours(2);
+    let pinned = text(&state, 120, 40);
+    assert!(pinned.contains("◆ Pinned +2h") && pinned.contains('▼'));
+}
+
+#[test]
+fn the_details_line_describes_the_selected_place() {
+    let mut state = world_state();
+    state.selected_zone = state
+        .display_order
+        .iter()
+        .position(|&index| state.model.zones[index].label == "London")
+        .unwrap();
+    let screen = text(&state, 160, 40);
+    let details = screen.lines().nth(38).unwrap();
+    for fact in [
+        "▸ London · core until 17:00",
+        "+1h from home",
+        "clocks -1h Sun 25 Oct 2026",
+        "Europe/London",
+    ] {
+        assert!(details.contains(fact), "{fact:?} in {details:?}");
+    }
+}
+
+#[test]
+fn a_coming_change_in_the_gap_to_home_is_announced() {
+    let mut session = support::session_with(&["America/New_York"]);
+    session.home = Some(Place::new("Europe/London"));
+    // New York changes its clocks two weeks before London.
+    let now = "2027-03-01T12:00:00Z".parse().unwrap();
+    let screen = text(&support::state_at(session, now), 160, 40);
     assert!(
-        markers >= 6,
-        "expected a marker per zone (6 + UTC), got {markers}"
+        screen.contains("-5h from home, -4h from 14 Mar"),
+        "{screen}"
     );
-    let braille = all
-        .chars()
-        .filter(|c| ('\u{2800}'..='\u{28ff}').contains(c))
-        .count();
-    assert!(braille > 100, "expected a braille coastline, got {braille}");
 }
 
 #[test]
-fn map_view_shows_status_messages() {
-    let mut state = fixed_map_state();
-    state.status = Some("zone already present: Asia/Tokyo".to_string());
-    let rendered = render_symbols(&state, 80, 24);
-    assert!(rendered.contains("zone already present: Asia/Tokyo"));
+fn bars_take_the_colour_of_their_place_or_of_its_hours() {
+    let mut state = world_state();
+    let backgrounds = |state: &AppState| -> BTreeSet<String> {
+        draw(state, 120, 40, Capability::Truecolor)
+            .content
+            .iter()
+            .map(|cell| cell.bg.to_string())
+            .collect()
+    };
+    let palette = Palette::new(Capability::Truecolor);
+    let status = palette.style(Role::Core).bg.unwrap().to_string();
+    let london = state.session.places[2].color.unwrap();
+    let city = rgb(palette.theme().city(london)).to_string();
+
+    let drawn = backgrounds(&state);
+    assert!(drawn.contains(&city) && !drawn.contains(&status));
+    state.session.bar_color = BarColor::Status;
+    let drawn = backgrounds(&state);
+    assert!(drawn.contains(&status) && !drawn.contains(&city));
+}
+
+#[test]
+fn land_is_coloured_only_where_the_time_matches() {
+    let zones = ["Europe/London", "Asia/Tokyo"];
+    let state = support::state_at(support::session_with(&zones), support::fixed_now());
+    // Two places, and neutral.
+    assert_eq!(land_colors(&state).len(), 3);
+}
+
+#[test]
+fn closest_land_colouring_leaves_nothing_neutral() {
+    let mut state = support::state_at(
+        support::session_with(&["Europe/London", "Asia/Tokyo"]),
+        support::fixed_now(),
+    );
+    state.view = ViewMode::Map;
+    // In daylight, neutral land is this exact colour's share of the background.
+    let count = |state: &AppState| {
+        draw(state, 120, 30, Capability::Truecolor)
+            .content
+            .iter()
+            .filter(|cell| is_land(cell))
+            .filter(|cell| {
+                let Color::Rgb(r, g, b) = cell.fg else {
+                    return false;
+                };
+                // Neutral is nearly grey; both places are not.
+                r.max(g).max(b) - r.min(g).min(b) < 31
+            })
+            .count()
+    };
+    let neutral = count(&state);
+    state.session.land_color = LandColor::Closest;
+    assert!(count(&state) * 2 < neutral);
+}
+
+#[test]
+fn the_map_is_darker_at_night() {
+    let mut state = world_state();
+    state.view = ViewMode::Map;
+    let palette = Palette::new(Capability::Truecolor);
+    let buffer = draw(&state, 120, 30, Capability::Truecolor);
+    for shade in [palette.theme().day, palette.theme().night] {
+        assert!(buffer.content.iter().any(|cell| cell.bg == rgb(shade)));
+    }
+}
+
+#[test]
+fn map_labels_never_run_together() {
+    // Close neighbours, which cannot all be labelled.
+    let zones = [
+        "Europe/London",
+        "Europe/Paris",
+        "Europe/Brussels",
+        "Europe/Amsterdam",
+        "Europe/Berlin",
+        "Europe/Zurich",
+    ];
+    let mut state = support::state_at(support::session_with(&zones), support::fixed_now());
+    state.view = ViewMode::Map;
+    let screen = text(&state, 120, 30);
+    let map: Vec<&str> = screen.lines().skip(1).take(26).collect();
+    let dots: usize = map
+        .iter()
+        .map(|line| line.matches(['●', '◉']).count())
+        .sum();
+    assert!(dots >= 3, "nearby places may share a cell, got {dots}");
+    for line in map {
+        for word in line
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|w| w.len() > 1)
+        {
+            let known = zones.iter().any(|zone| zone.ends_with(word));
+            assert!(known, "garbled label {word:?} in {line:?}");
+        }
+    }
+}
+
+#[test]
+fn places_without_a_location_get_a_hollow_dot() {
+    let mut state = support::state_at(
+        support::session_with(&["Europe/London", "UTC+5:30"]),
+        support::fixed_now(),
+    );
+    state.view = ViewMode::Map;
+    state.selected_zone = 0;
+    assert!(text(&state, 120, 30).contains('○'));
 }
 
 #[test]
 fn long_names_are_cut_with_an_ellipsis() {
     let mut session = support::fixture_session();
     session.places[0].name = Some("Client A/B support desk (London)".to_string());
-    let rendered = render_symbols(&support::state_at(session, support::fixed_now()), 120, 36);
-    assert!(rendered.contains("│Client A/B support …"));
+    session.places[1].name = Some("東京オフィスの同僚たち".to_string());
+    let screen = text(&support::state_at(session, support::fixed_now()), 120, 36);
+    assert!(screen.contains("Client A/B suppor…"), "{screen}");
+    assert!(screen.contains('…'));
 }
 
 #[test]
-fn map_view_shades_day_and_night_in_truecolor() {
-    use ratatui::style::Color;
-    let state = fixed_map_state();
-    let area = Rect::new(0, 0, 120, 28);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, &state, &Palette::new(Capability::Truecolor));
-    let (mut day, mut night) = (false, false);
-    for y in 0..area.height {
-        for x in 0..area.width {
-            match buf.cell((x, y)).unwrap().bg {
-                Color::Rgb(0x14, 0x1d, 0x33) => day = true,
-                Color::Rgb(0x07, 0x0a, 0x16) => night = true,
-                _ => {}
+fn monochrome_uses_no_colour() {
+    let mut states = vec![];
+    for view in VIEWS {
+        let mut state = world_state();
+        state.view = view;
+        states.push(state);
+    }
+    let mut help = world_state();
+    help.show_help = true;
+    let mut add = world_state();
+    add.open_add_zone();
+    let mut edit = world_state();
+    edit.open_edit_window();
+    let mut goto = world_state();
+    goto.open_goto();
+    states.extend([help, add, edit, goto]);
+
+    for state in &states {
+        for (w, h) in [(120, 40), (60, 16)] {
+            for cell in &draw(state, w, h, Capability::Monochrome).content {
+                let colors = (cell.fg, cell.bg);
+                assert_eq!(colors, (Color::Reset, Color::Reset), "{:?}", cell.symbol());
             }
         }
     }
-    assert!(day, "expected a lit day hemisphere");
-    assert!(night, "expected a shaded night hemisphere");
 }
 
 #[test]
-fn map_markers_carry_availability_colour_in_truecolor() {
-    use ratatui::style::Color;
-    let state = fixed_map_state();
-    let area = Rect::new(0, 0, 120, 28);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, &state, &Palette::new(Capability::Truecolor));
-    // At 12:00 UTC, London/Berlin are inside core hours → green markers.
-    let mut core_marker = false;
-    for y in 0..area.height {
-        for x in 0..area.width {
-            let cell = buf.cell((x, y)).unwrap();
-            if matches!(cell.symbol(), "●" | "○" | "◉") && cell.fg == Color::Rgb(0x2e, 0xcc, 0x71)
-            {
-                core_marker = true;
-            }
+fn help_lists_every_key_even_in_a_short_window() {
+    let mut state = world_state();
+    state.show_help = true;
+    for (w, h) in [(120, 40), (80, 24), (60, 18)] {
+        let screen = text(&state, w, h);
+        for entry in ["Earlier / later", "Set or clear home", "Quit"] {
+            assert!(screen.contains(entry), "{entry:?} at {w}x{h}");
         }
     }
-    assert!(
-        core_marker,
-        "expected at least one core (green) availability marker"
-    );
-}
-
-#[test]
-fn map_view_is_colour_free_in_monochrome() {
-    assert_no_colour(&fixed_map_state(), 120, 28);
-}
-
-#[test]
-fn map_view_renders_without_panic_across_palettes_and_sizes() {
-    for cap in [
-        Capability::Truecolor,
-        Capability::Ansi16,
-        Capability::Monochrome,
-    ] {
-        for (w, h) in [(80, 24), (120, 28), (200, 50)] {
-            let _ = map_rows(cap, w, h);
-        }
-    }
-}
-
-#[test]
-fn map_legend_labels_are_title_cased() {
-    let all = map_rows(Capability::Truecolor, 120, 28).join("\n");
-    for label in [
-        "Core", "Shoulder", "Off", "Offset", "Selected", "Day", "Night",
-    ] {
-        assert!(
-            all.contains(label),
-            "legend should contain title-cased {label:?}"
-        );
-    }
-    // The lowercase forms must be gone.
-    assert!(
-        !all.contains("offset"),
-        "legend still shows lowercase 'offset'"
-    );
-    assert!(
-        !all.contains("selected"),
-        "legend still shows lowercase 'selected'"
-    );
-}
-
-#[test]
-fn map_tiles_horizontally_on_wide_terminals() {
-    use ratatui::style::Color;
-    let state = fixed_map_state();
-    // A wide, short terminal has surplus width: the world tiles to fill it, so
-    // there is no off-map void and the selected marker repeats across copies.
-    let area = Rect::new(0, 0, 200, 24);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, &state, &Palette::new(Capability::Truecolor));
-    let void = Color::Rgb(0x04, 0x06, 0x0c);
-    let void_cells = (0..area.height)
-        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
-        .filter(|&(x, y)| buf.cell((x, y)).unwrap().bg == void)
-        .count();
-    assert_eq!(void_cells, 0, "a tiled wide map should leave no void");
-    let selected = (0..area.height)
-        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
-        .filter(|&(x, y)| buf.cell((x, y)).unwrap().symbol() == "◉")
-        .count();
-    assert!(
-        selected >= 2,
-        "the selected marker should repeat across tiles, got {selected}"
-    );
-}
-
-#[test]
-fn map_letterboxes_vertically_on_tall_terminals() {
-    use ratatui::style::Color;
-    let state = fixed_map_state();
-    // A tall, narrow terminal has surplus height: no tiling — the single world
-    // is centred vertically with an off-map void above and below.
-    let area = Rect::new(0, 0, 90, 60);
-    let mut buf = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buf, area, &state, &Palette::new(Capability::Truecolor));
-    let void = Color::Rgb(0x04, 0x06, 0x0c);
-    let void_cells = (0..area.height)
-        .flat_map(|y| (0..area.width).map(move |x| (x, y)))
-        .filter(|&(x, y)| buf.cell((x, y)).unwrap().bg == void)
-        .count();
-    assert!(
-        void_cells > 0,
-        "a tall terminal should letterbox vertically"
-    );
 }

@@ -1,0 +1,20 @@
+---
+source: tests/tui_view.rs
+expression: "text(&world_state(), 60, 16)"
+---
+ Wed 01 Apr 2026 12:00 UTC                    ◆ Pinned -30m 
+   UTC                            00  04  08   ◆   16  20   
+▸● Los Angeles 05:00    ☾ -7h     ▓▒░░░░░░░░░░░│░░▒█████████
+ ● New York    08:00    ☼ -4h     ░░░░░░░░░░░░░│█████████▒░░
+ ● London      13:00    ☼ +1h     ░░░░░░░▒▓████│███▓▒░░░░░░░
+ ● Berlin      14:00    ☼ +2h     ░░░░░░▒▓█████│██▓▒░░░░░░░░
+ ● Kolkata     17:30    ☼ +5h30m  ░░▒▓████████▓│░░░░░░░░░░░░
+ ● Sydney      23:00    ☾ +11h    ██████▓▒░░░░░│░░░░░░░░▒▓██
+   Overlap     2/6 core           ⣤⣀⣀⣤⣤⣤⣤⣤⣤⣤⣤⣤⣤│⣤⣤⣶⣤⣤⣤⣤⣤⣤⣤⣤⣤
+ Best  15:00–16:00 UTC · 1h · 4/6 · fallback                
+                                                            
+                                                            
+                                                            
+                                                            
+ ▸ Los Angeles · off, core in 4h · ☼ 06:41  ☾ 19:13         
+ ←→ time  ↑↓ select  a add  m view  g go to  ? help  q quit
