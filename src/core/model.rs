@@ -19,9 +19,11 @@ use jiff::{SignedDuration, Timestamp};
 
 use serde::{Deserialize, Serialize};
 
+use super::alerts::Alert;
+use super::exchanges;
 use super::place::{COLORS, Place};
 use super::timezones::{ZoneHandle, parse_zone};
-use super::windows::{Availability, DEFAULT_PRESETS, Schedule, Weekdays, WorkWindow};
+use super::windows::{Availability, Schedule, Weekdays, WorkHours, default_presets};
 
 /// Default minutes moved by one press of left or right.
 pub const DEFAULT_STEP_MINUTES: u16 = 15;
@@ -233,6 +235,30 @@ impl ThemeName {
     }
 }
 
+/// What the map does behind the ambient clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AmbientMap {
+    /// Turn to each place in turn, then drift slowly west.
+    #[default]
+    Drift,
+    /// Stay where it is.
+    Still,
+    /// Keep the places where it is a certain time of day in the middle.
+    Follow,
+}
+
+impl AmbientMap {
+    /// The one after this.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Drift => Self::Still,
+            Self::Still => Self::Follow,
+            Self::Follow => Self::Drift,
+        }
+    }
+}
+
 /// Night shading at full strength, in percent.
 pub const FULL_NIGHT_SHADE: u8 = 100;
 
@@ -253,9 +279,9 @@ pub struct SessionConfig {
     /// Print plain text instead of starting the TUI.
     pub plain: bool,
     /// Working hours for places without their own.
-    pub default_window: WorkWindow,
+    pub default_window: WorkHours,
     /// Working hours that can be switched to in place of `default_window`.
-    pub hours_presets: Vec<WorkWindow>,
+    pub hours_presets: Vec<WorkHours>,
     /// Working days for places without their own.
     pub default_days: Weekdays,
     /// Hours added before and after each shift as "shoulder" time.
@@ -282,6 +308,16 @@ pub struct SessionConfig {
     pub mouse: bool,
     /// Colours of the TUI.
     pub theme: ThemeName,
+    /// What the map does behind the ambient clock.
+    pub ambient_map: AmbientMap,
+    /// The time of day that map keeps in the middle, if it is to follow one.
+    pub ambient_follow: Time,
+    /// Alerts to keep, without timers.
+    pub alerts: Vec<Alert>,
+    /// Ring the terminal's bell for an alert.
+    pub alert_bell: bool,
+    /// Show a desktop notification for an alert.
+    pub alert_desktop: bool,
 }
 
 impl Default for SessionConfig {
@@ -293,8 +329,8 @@ impl Default for SessionConfig {
             anchor_time: None,
             width: None,
             plain: false,
-            default_window: WorkWindow::default(),
-            hours_presets: DEFAULT_PRESETS.to_vec(),
+            default_window: WorkHours::default(),
+            hours_presets: default_presets(),
             default_days: Weekdays::default(),
             shoulder_hours: 1,
             step_minutes: DEFAULT_STEP_MINUTES,
@@ -308,11 +344,26 @@ impl Default for SessionConfig {
             overlap_row: true,
             mouse: true,
             theme: ThemeName::default(),
+            ambient_map: AmbientMap::default(),
+            ambient_follow: Time::constant(12, 0, 0, 0),
+            alerts: Vec::new(),
+            alert_bell: true,
+            alert_desktop: true,
         }
     }
 }
 
 impl SessionConfig {
+    /// The same session with stock exchanges in place of its places. They are open or
+    /// closed, with no shoulder time around that.
+    pub fn with_exchanges(&self) -> Self {
+        Self {
+            places: exchanges::places(),
+            shoulder_hours: 0,
+            ..self.clone()
+        }
+    }
+
     /// The instant fixed by `--time` or `anchor_time`, on today's UTC date.
     pub fn pinned_start(&self, now_utc: Timestamp) -> Option<Timestamp> {
         let today = Offset::UTC.to_datetime(now_utc).date();
@@ -555,7 +606,10 @@ fn resolve_places(session: &mut SessionConfig) -> Result<Vec<ResolvedZone>> {
             label: place.label(),
             handle: parse_zone(&place.zone)?,
             schedule: Schedule {
-                window: place.hours.unwrap_or(session.default_window),
+                hours: place
+                    .hours
+                    .clone()
+                    .unwrap_or_else(|| session.default_window.clone()),
                 days: place.days.unwrap_or(session.default_days),
             },
             place: place.clone(),

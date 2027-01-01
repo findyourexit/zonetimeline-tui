@@ -6,6 +6,7 @@
 //! map (`map`), and the rendering layer (`view`).
 
 /// Event loop: terminal setup and frame drawing.
+pub mod ambient;
 pub mod app;
 /// Modal dialog data types, timezone picker entries, and time-slot helpers.
 pub mod forms;
@@ -13,6 +14,7 @@ pub mod forms;
 pub mod input;
 /// World map data: land by time zone, place locations, and the sun.
 pub mod map;
+pub mod notify;
 /// Color-capability detection and semantic role → style mapping.
 pub mod palette;
 /// Pure logic behind the bars: how a day's working hours fall on columns.

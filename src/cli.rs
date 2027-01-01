@@ -78,6 +78,14 @@ pub struct Cli {
     #[arg(long, conflicts_with_all = ["plain", "json", "line", "tmux", "watch"])]
     pub map: bool,
 
+    /// Show major stock exchanges and their trading hours instead of places.
+    #[arg(long, conflicts_with_all = ["places", "zone", "zones"])]
+    pub exchanges: bool,
+
+    /// Open the ambient view: a big clock over the map.
+    #[arg(long, conflicts_with_all = ["output", "time", "map"])]
+    pub ambient: bool,
+
     /// Leave the mouse to the terminal, for selecting text.
     #[arg(long)]
     pub no_mouse: bool,
@@ -90,7 +98,7 @@ pub struct Cli {
     pub shoulder_hours: Option<u16>,
 
     /// Reset saved places and settings to the defaults, keeping a backup.
-    #[arg(long, conflicts_with_all = ["places", "time", "nhours", "zone", "zones", "width", "output", "size", "theme", "map", "no_mouse", "shoulder_hours"])]
+    #[arg(long, conflicts_with_all = ["places", "time", "nhours", "zone", "zones", "width", "output", "size", "theme", "map", "exchanges", "ambient", "no_mouse", "shoulder_hours"])]
     pub reset: bool,
 
     /// Optional subcommand (e.g. `list`).

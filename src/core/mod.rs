@@ -4,7 +4,9 @@
 //! definitions used to compute overlap between participants in different zones.
 
 /// The bundled city list and search.
+pub mod alerts;
 pub mod cities;
+pub mod exchanges;
 /// Parsing for the go-to box (`15:30`, `+2h`, `2027-03-28 09:00`).
 pub mod goto;
 /// Domain model: session config, minute-level bitmap, overlap analysis.

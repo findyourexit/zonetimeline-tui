@@ -30,22 +30,22 @@ const CLOSEST_LAND: f64 = 0.45;
 /// Share of a dot's area that must be land, in percent.
 const LAND_THRESHOLD: usize = 40;
 
-/// Draw the map. Returns where each place's dot and label are, and its row.
+/// Draw `map` in `area`, with the place on the row `marked` standing out. Returns
+/// where each place's dot and label are, and its row.
 pub(super) fn render(
     buffer: &mut Buffer,
     area: Rect,
+    map: &Viewport,
+    marked: Option<usize>,
     state: &AppState,
     palette: &Palette,
 ) -> Vec<(Rect, usize)> {
-    let Some(map) = state.map_viewport(area) else {
-        return Vec::new();
-    };
     let sun = solar::subsolar(state.instant());
-    draw_land(buffer, area, &map, &sun, state, palette);
+    draw_land(buffer, area, map, &sun, state, palette);
     if let Some((x, y)) = map.cell_of(sun.lat, sun.lon) {
         draw_text(buffer, x, y, "☼", palette.style(Role::Caution));
     }
-    draw_places(buffer, area, &map, state, palette)
+    draw_places(buffer, area, map, marked, state, palette)
 }
 
 fn draw_land(
@@ -285,13 +285,14 @@ fn draw_places(
     buffer: &mut Buffer,
     area: Rect,
     map: &Viewport,
+    marked: Option<usize>,
     state: &AppState,
     palette: &Palette,
 ) -> Vec<(Rect, usize)> {
     let instant = state.instant();
     // Selected first, so its label gets the best spot.
     let mut order: Vec<usize> = (0..state.display_order.len()).collect();
-    order.sort_by_key(|&row| row != state.selected_zone);
+    order.sort_by_key(|&row| Some(row) != marked);
     let places: Vec<_> = order
         .into_iter()
         .filter_map(|row| {
@@ -307,7 +308,7 @@ fn draw_places(
         .map(|(_, _, (x, y), row)| (Rect::new(*x, *y, 1, 1), *row))
         .collect();
     let mut taken: Vec<Rect> = marks.iter().map(|(area, _)| *area).collect();
-    if state.map_zoom > 0 {
+    if map.lon_span < 360.0 {
         let hint = format!(" {}×  0 to reset ", ZOOMS[state.map_zoom]);
         let spot = Rect::new(area.x, area.y, width(&hint) as u16, 1).intersection(area);
         for position in spot.positions() {
@@ -317,7 +318,7 @@ fn draw_places(
         taken.push(spot);
     }
     for (zone, _, cell, row) in &places {
-        let selected = *row == state.selected_zone;
+        let selected = Some(*row) == marked;
         let rows = map.cells.height;
         if rows < NAME_LABEL_ROWS && !selected {
             continue;
@@ -362,7 +363,7 @@ fn draw_places(
     }
 
     for (zone, location, (x, y), row) in places.iter().rev() {
-        let selected = *row == state.selected_zone;
+        let selected = Some(*row) == marked;
         let glyph = match location.placement {
             _ if selected => "◉",
             Placement::Geographic => "●",

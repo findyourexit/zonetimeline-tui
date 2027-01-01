@@ -12,14 +12,16 @@ use jiff::{SignedDuration, Timestamp};
 use ratatui::layout::Rect;
 
 use crate::config::{FileConfig, Store};
-use crate::core::goto::parse_goto;
+use crate::core::alerts::{Request, Target, format_length, parse_request};
+use crate::core::goto::{parse_goto, parse_time_of_day};
 use crate::core::model::{
-    ComparisonModel, FULL_NIGHT_SHADE, MapLabels, ResolvedZone, SessionConfig, SortMode, ViewMode,
-    compute_display_order,
+    AmbientMap, ComparisonModel, FULL_NIGHT_SHADE, MapLabels, ResolvedZone, SessionConfig,
+    SortMode, ViewMode, compute_display_order,
 };
 use crate::core::place::{Place, split_name};
 use crate::core::timezones::{ZoneHandle, parse_zone};
-use crate::core::windows::{Weekdays, WorkWindow};
+use crate::core::windows::{Schedule, Weekdays, WorkHours, WorkWindow};
+use crate::tui::ambient::{Ambient, entries};
 use crate::tui::forms::{Modal, Pane, TIME_SLOTS, matches, time_slot_index_for_time};
 use crate::tui::map::locations::locate_place;
 use crate::tui::map::viewport::{Viewport, ZOOMS};
@@ -28,10 +30,30 @@ use crate::tui::map::viewport::{Viewport, ZOOMS};
 const MOVE_NEEDS_MANUAL_SORT: &str = "Places only move in Manual sort (press o to change)";
 /// Shown when an edit is not saved because the list came from the command line.
 const SESSION_ONLY: &str = "Not saved: these places are for this session (press s to keep them)";
+/// Shown when stock exchanges take the place of the user's own list.
+const EXCHANGES_SHOWN: &str = "Stock exchanges (press M for your places)";
+/// Minutes an alert may be late, as after the computer was asleep. Timers always ring.
+const ALERT_GRACE_MINUTES: i64 = 5;
 /// How much one press changes the night shading, in percent.
 const NIGHT_SHADE_STEP: u8 = 25;
 /// Hours shown at each step of zooming in on the timeline.
 const TIMELINE_ZOOMS: [u16; 4] = [12, 6, 3, 1];
+
+/// A one-off timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timer {
+    pub ends: Timestamp,
+    /// How long it was set for.
+    pub minutes: i64,
+}
+
+/// The user's own list while stock exchanges are on screen.
+#[derive(Debug, Clone)]
+struct OwnPlaces {
+    places: Vec<Place>,
+    shoulder_hours: u16,
+    selected: usize,
+}
 
 /// Central application state for the TUI session.
 #[derive(Debug, Clone)]
@@ -65,6 +87,14 @@ pub struct AppState {
     /// Where the map has been moved to, as latitude and longitude. `None` keeps the
     /// selected place in the middle.
     pub map_center: Option<(f64, f64)>,
+    /// The ambient view, if that is what is on screen.
+    pub ambient: Option<Ambient>,
+    pub timers: Vec<Timer>,
+    /// Alerts that went off and have not been seen yet.
+    pub ringing: Vec<String>,
+    /// When alerts were last looked at.
+    alerts_checked: Timestamp,
+    own: Option<OwnPlaces>,
     /// Where edits are saved; `None` keeps them in memory.
     pub store: Option<Store>,
 }
@@ -92,6 +122,11 @@ impl AppState {
             status: None,
             modal: None,
             display_order,
+            ambient: None,
+            timers: Vec::new(),
+            ringing: Vec::new(),
+            alerts_checked: now_utc,
+            own: None,
             store: None,
         }
     }
@@ -169,6 +204,208 @@ impl AppState {
         self.keep_setting(|file| file.general.theme = Some(theme));
     }
 
+    /// Whether stock exchanges are shown instead of the user's places.
+    pub fn shows_exchanges(&self) -> bool {
+        self.own.is_some()
+    }
+
+    /// Show stock exchanges instead of the user's places, or go back to those.
+    pub fn toggle_exchanges(&mut self) {
+        self.with_ambient(|ambient, state| {
+            ambient.turn(state, &entries(state), Ambient::restart);
+        });
+        let (session, selected, own) = match &self.own {
+            Some(own) => {
+                let mut session = self.session.clone();
+                session.places.clone_from(&own.places);
+                session.shoulder_hours = own.shoulder_hours;
+                (session, own.selected, None)
+            }
+            None => {
+                let own = OwnPlaces {
+                    places: self.session.places.clone(),
+                    shoulder_hours: self.session.shoulder_hours,
+                    selected: self.selected_index(),
+                };
+                (self.session.with_exchanges(), 0, Some(own))
+            }
+        };
+        if let Err(error) = self.apply_session(session, selected) {
+            self.status = Some(error.to_string());
+            return;
+        }
+        self.own = own;
+        if self.shows_exchanges() {
+            self.selected_zone = 0;
+        }
+        self.focus = false;
+        self.map_center = None;
+        self.status = None;
+    }
+
+    /// Whether the list on screen can be edited. Says so if it cannot.
+    pub fn can_edit_places(&mut self) -> bool {
+        if self.shows_exchanges() {
+            self.status = Some(EXCHANGES_SHOWN.to_string());
+        }
+        !self.shows_exchanges()
+    }
+
+    /// The user's own places, even while exchanges are on screen.
+    fn own_places(&self) -> &[Place] {
+        self.own
+            .as_ref()
+            .map_or(&self.session.places, |own| &own.places)
+    }
+
+    /// Open the list of alerts.
+    pub fn open_alerts(&mut self) {
+        self.status = None;
+        self.modal = Some(Modal::Alerts { selected: 0 });
+    }
+
+    /// Open the box for a new alert.
+    pub fn open_new_alert(&mut self) {
+        self.modal = Some(Modal::NewAlert {
+            input: String::new(),
+            error: None,
+        });
+    }
+
+    /// Delete the alert or timer selected in the list.
+    pub fn delete_alert(&mut self) {
+        let Some(Modal::Alerts { selected }) = &mut self.modal else {
+            return;
+        };
+        let alerts = self.session.alerts.len();
+        if *selected < alerts {
+            self.session.alerts.remove(*selected);
+        } else if *selected - alerts < self.timers.len() {
+            self.timers.remove(*selected - alerts);
+        }
+        let left = self.session.alerts.len() + self.timers.len();
+        *selected = (*selected).min(left.saturating_sub(1));
+        self.save_alerts();
+    }
+
+    fn save_alerts(&mut self) {
+        let alerts = self.session.alerts.clone();
+        self.keep_setting(|file| file.alerts.list = alerts);
+    }
+
+    /// Alerts and timers that went off since this was last called. They are also kept
+    /// in `ringing` until the user has seen them.
+    pub fn due_alerts(&mut self, now: Timestamp) -> Vec<String> {
+        let mut due = Vec::new();
+        self.timers.retain(|timer| {
+            let is_over = timer.ends <= now;
+            if is_over {
+                due.push(format!("{} timer finished", format_length(timer.minutes)));
+            }
+            !is_over
+        });
+        let minute = |instant: Timestamp| instant.as_second().div_euclid(60);
+        let last = minute(now);
+        let first = (minute(self.alerts_checked) + 1).max(last - ALERT_GRACE_MINUTES);
+        self.alerts_checked = now;
+        for minute in first..=last {
+            let Ok(minute) = Timestamp::from_second(minute * 60) else {
+                continue;
+            };
+            for alert in &self.session.alerts {
+                if alert.is_due(minute, &self.schedule_of(&alert.target)) {
+                    due.push(alert.describe(self.session.clock));
+                }
+            }
+        }
+        for text in &due {
+            let time = self.model.home.local_time(now).time();
+            let time = self.session.clock.time(time);
+            self.ringing.push(format!("{time}  {text}"));
+        }
+        due
+    }
+
+    /// The hours an alert goes by: those of the place on the list, if it is there.
+    fn schedule_of(&self, target: &Target) -> Schedule {
+        let wanted = target.place();
+        let listed = self
+            .own_places()
+            .iter()
+            .find(|place| matches!(target, Target::Place(_)) && same_place(place, &wanted));
+        let place = listed.unwrap_or(&wanted);
+        Schedule {
+            hours: place
+                .hours
+                .clone()
+                .unwrap_or_else(|| self.session.default_window.clone()),
+            days: place.days.unwrap_or(self.session.default_days),
+        }
+    }
+
+    /// Open the ambient view, which is always live.
+    pub fn open_ambient(&mut self) {
+        self.look_at(None);
+        self.focus = false;
+        self.show_help = false;
+        self.modal = None;
+        self.ambient = Some(Ambient::new(self.now_utc, 0.0));
+    }
+
+    /// Move the ambient view on to `now`. Returns whether to draw it again.
+    pub fn tick_ambient(&mut self, now: Timestamp) -> bool {
+        self.with_ambient(|ambient, state| ambient.tick(now, state))
+            .unwrap_or(false)
+    }
+
+    /// Whether the ambient map is on its way somewhere.
+    pub fn ambient_is_turning(&self) -> bool {
+        self.ambient
+            .as_ref()
+            .is_some_and(|ambient| ambient.is_turning(self, &entries(self)))
+    }
+
+    /// Hold the next or previous place in the ambient view.
+    pub fn step_ambient(&mut self, forward: bool) {
+        self.with_ambient(|ambient, state| ambient.step(forward, state));
+    }
+
+    /// Change what the ambient map does.
+    pub fn cycle_ambient_map(&mut self) {
+        self.set_ambient_map(self.session.ambient_map.next(), self.session.ambient_follow);
+    }
+
+    fn set_ambient_map(&mut self, map: AmbientMap, follow: Time) {
+        self.with_ambient(|ambient, state| {
+            let entries = entries(state);
+            ambient.turn(state, &entries, |_| {});
+        });
+        let new_time = follow != self.session.ambient_follow;
+        self.session.ambient_map = map;
+        self.session.ambient_follow = follow;
+        self.keep_setting(|file| {
+            file.general.ambient_map = Some(map);
+            if new_time {
+                file.general.ambient_follow = Some(follow.strftime("%H:%M").to_string());
+            }
+        });
+    }
+
+    /// Open the box for the time that the ambient map follows.
+    pub fn open_follow(&mut self) {
+        self.modal = Some(Modal::Follow {
+            input: String::new(),
+            error: None,
+        });
+    }
+
+    fn with_ambient<T>(&mut self, change: impl FnOnce(&mut Ambient, &Self) -> T) -> Option<T> {
+        let mut ambient = self.ambient.take()?;
+        let result = change(&mut ambient, self);
+        self.ambient = Some(ambient);
+        Some(result)
+    }
+
     /// Switch map labels between the local time and the time zone.
     pub fn toggle_map_labels(&mut self) {
         let (labels, message) = match self.session.map_labels {
@@ -218,10 +455,10 @@ impl AppState {
             .iter()
             .position(|hours| *hours == session.default_window);
         let next = current.map_or(0, |index| (index + 1) % presets.len());
-        let Some(&hours) = presets.get(next) else {
+        let Some(hours) = presets.get(next).cloned() else {
             return;
         };
-        session.default_window = hours;
+        session.default_window = hours.clone();
         if let Err(error) = self.apply_session(session, self.selected_index()) {
             self.status = Some(error.to_string());
             return;
@@ -230,13 +467,18 @@ impl AppState {
             let time = Time::constant((minute / 60) as i8, (minute % 60) as i8, 0, 0);
             self.session.clock.time(time)
         };
-        let (start, end) = (clock(hours.start_minute), clock(hours.end_minute));
+        let spans: Vec<String> = hours
+            .windows()
+            .iter()
+            .map(|span| format!("{}–{}", clock(span.start_minute), clock(span.end_minute)))
+            .collect();
+        let spans = spans.join(", ");
         let kept = match own {
             0 => String::new(),
             1 => " · 1 place keeps its own".to_string(),
             own => format!(" · {own} places keep their own"),
         };
-        self.status = Some(format!("Working hours: {start}–{end}{kept}"));
+        self.status = Some(format!("Working hours: {spans}{kept}"));
         self.keep_setting(|file| file.overlap.default_window = hours);
     }
 
@@ -523,20 +765,24 @@ impl AppState {
 
     /// Move the selection cursor up in the zone picker list.
     pub fn picker_up(&mut self) {
-        if let Some(Modal::AddZone { selected, .. }) = &mut self.modal {
+        if let Some(Modal::AddZone { selected, .. } | Modal::Alerts { selected }) = &mut self.modal
+        {
             *selected = selected.saturating_sub(1);
         }
     }
 
     /// Move the selection cursor down in the zone picker list.
     pub fn picker_down(&mut self) {
-        if let Some(Modal::AddZone {
-            results, selected, ..
-        }) = &mut self.modal
-        {
-            let last = results.len().saturating_sub(1);
-            *selected = (*selected + 1).min(last);
-        }
+        let (count, selected) = match &mut self.modal {
+            Some(Modal::AddZone {
+                results, selected, ..
+            }) => (results.len(), selected),
+            Some(Modal::Alerts { selected }) => {
+                (self.session.alerts.len() + self.timers.len(), selected)
+            }
+            _ => return,
+        };
+        *selected = (*selected + 1).min(count.saturating_sub(1));
     }
 
     /// Move the active pane's selection up in the Edit Window modal (wraps around).
@@ -590,7 +836,7 @@ impl AppState {
         let WorkWindow {
             start_minute,
             end_minute,
-        } = zone.schedule.window;
+        } = zone.schedule.hours.outline();
         let slot = |minute: u16| time_slot_index_for_time((minute / 60) as u8, (minute % 60) as u8);
         let (start, end) = (slot(start_minute), slot(end_minute));
         self.modal = Some(Modal::EditWindow {
@@ -601,6 +847,7 @@ impl AppState {
             end_selected: end,
             end_scroll_offset: end.saturating_sub(3),
             days: zone.schedule.days,
+            hours: zone.schedule.hours.clone(),
         });
         self.status = None;
         self.show_help = false;
@@ -631,18 +878,25 @@ impl AppState {
                 *selected = 0;
                 *scroll_offset = 0;
             }
-            Some(Modal::GoTo { input, error }) => {
+            Some(
+                Modal::GoTo { input, error }
+                | Modal::NewAlert { input, error }
+                | Modal::Follow { input, error },
+            ) => {
                 edit(input);
                 *error = None;
             }
-            Some(Modal::EditWindow { .. }) | None => {}
+            Some(Modal::EditWindow { .. } | Modal::Alerts { .. }) | None => {}
         }
     }
 
     /// Dismiss the current modal without applying changes.
     pub fn cancel_modal(&mut self) {
         self.status = None;
-        self.modal = None;
+        self.modal = match self.modal {
+            Some(Modal::NewAlert { .. }) => Some(Modal::Alerts { selected: 0 }),
+            _ => None,
+        };
     }
 
     /// Apply the open modal and close it. On error it stays open for a retry.
@@ -676,16 +930,23 @@ impl AppState {
                 start_selected,
                 end_selected,
                 days,
+                hours,
                 ..
             } => {
                 let minute = |slot: usize| {
                     let (hour, minute) = TIME_SLOTS[slot];
                     u16::from(hour) * 60 + u16::from(minute)
                 };
-                let hours = WorkWindow {
-                    start_minute: minute(*start_selected),
-                    end_minute: minute(*end_selected),
-                };
+                // Times between two slots stay as they are unless they are moved.
+                let slot = |at: u16| time_slot_index_for_time((at / 60) as u8, (at % 60) as u8);
+                let mut outline = hours.outline();
+                if slot(outline.start_minute) != *start_selected {
+                    outline.start_minute = minute(*start_selected);
+                }
+                if slot(outline.end_minute) != *end_selected {
+                    outline.end_minute = minute(*end_selected);
+                }
+                let hours = hours.with_outline(outline);
                 self.update_schedule(*zone_index, hours, *days)
             }
             Modal::GoTo { input, error } => {
@@ -698,6 +959,41 @@ impl AppState {
                 }
                 return Ok(());
             }
+            Modal::NewAlert { input, error } => {
+                let selected = self.selected_place().map(|zone| &zone.place);
+                match parse_request(input, self.own_places(), selected) {
+                    Ok(Request::Alert(alert)) => {
+                        if !self.session.alerts.contains(&alert) {
+                            self.session.alerts.push(alert);
+                            self.save_alerts();
+                        }
+                        let selected = self.session.alerts.len() - 1;
+                        self.modal = Some(Modal::Alerts { selected });
+                    }
+                    Ok(Request::Timer(minutes)) => {
+                        let ends = Timestamp::now() + SignedDuration::from_mins(minutes);
+                        self.timers.push(Timer { ends, minutes });
+                        let selected = self.session.alerts.len() + self.timers.len() - 1;
+                        self.modal = Some(Modal::Alerts { selected });
+                    }
+                    Err(problem) => {
+                        *error = Some(problem.to_string());
+                        self.modal = Some(modal);
+                    }
+                }
+                return Ok(());
+            }
+            Modal::Follow { input, error } => {
+                match parse_time_of_day(input) {
+                    Ok(time) => self.set_ambient_map(AmbientMap::Follow, time),
+                    Err(_) => {
+                        *error = Some("Try 09:00 or 3pm".to_string());
+                        self.modal = Some(modal);
+                    }
+                }
+                return Ok(());
+            }
+            Modal::Alerts { .. } => return Ok(()),
         };
         if result.is_err() {
             self.modal = Some(modal);
@@ -782,7 +1078,7 @@ impl AppState {
     pub fn update_schedule(
         &mut self,
         index: usize,
-        hours: WorkWindow,
+        hours: WorkHours,
         days: Weekdays,
     ) -> Result<()> {
         let mut session = self.session.clone();
@@ -799,9 +1095,10 @@ impl AppState {
     /// screen, and keep saving from here on.
     pub fn save(&mut self) -> Result<()> {
         let view = self.view;
+        let places = self.own_places().to_vec();
         if let Some(store) = &mut self.store {
             store.update(|file| {
-                record(&self.session, file);
+                record(&self.session, places, file);
                 file.general.default_view = Some(view);
             })?;
             store.session_only = false;
@@ -811,12 +1108,13 @@ impl AppState {
 
     /// Save an edit, unless the list belongs to this session only.
     fn autosave(&mut self) {
+        let places = self.own_places().to_vec();
         let Some(store) = &mut self.store else {
             return;
         };
         if store.session_only {
             self.status = Some(SESSION_ONLY.to_string());
-        } else if let Err(error) = store.update(|file| record(&self.session, file)) {
+        } else if let Err(error) = store.update(|file| record(&self.session, places, file)) {
             self.status = Some(format!("{error:#}"));
         }
     }
@@ -867,8 +1165,8 @@ impl AppState {
 }
 
 /// Copy the parts of the session the user edits into the config file.
-fn record(session: &SessionConfig, file: &mut FileConfig) {
-    file.places.clone_from(&session.places);
+fn record(session: &SessionConfig, places: Vec<Place>, file: &mut FileConfig) {
+    file.places = places;
     file.home.clone_from(&session.home);
     file.general.sort_mode = Some(session.sort_mode);
 }

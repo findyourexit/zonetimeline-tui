@@ -538,8 +538,8 @@ fn submit_edit_window_formats_selected_slots_and_updates_model() {
     let display_idx = state.selected_zone;
     let model_idx = state.display_order[display_idx];
     let zone = &state.model.zones[model_idx];
-    assert_eq!(zone.schedule.window.start_minute, 8 * 60);
-    assert_eq!(zone.schedule.window.end_minute, 18 * 60);
+    assert_eq!(zone.schedule.hours.outline().start_minute, 8 * 60);
+    assert_eq!(zone.schedule.hours.outline().end_minute, 18 * 60);
 }
 
 #[test]
@@ -814,8 +814,8 @@ fn edit_window_full_workflow_open_navigate_switch_submit() {
     let display_idx = state.selected_zone;
     let model_idx = state.display_order[display_idx];
     let zone = &state.model.zones[model_idx];
-    assert_eq!(zone.schedule.window.start_minute, 10 * 60);
-    assert_eq!(zone.schedule.window.end_minute, 16 * 60 + 30);
+    assert_eq!(zone.schedule.hours.outline().start_minute, 10 * 60);
+    assert_eq!(zone.schedule.hours.outline().end_minute, 16 * 60 + 30);
 }
 
 #[test]
@@ -825,7 +825,7 @@ fn edit_window_cancel_does_not_change_model() {
     state.selected_zone = 0;
     let display_idx = state.selected_zone;
     let model_idx = state.display_order[display_idx];
-    let original_window = state.model.zones[model_idx].schedule.window;
+    let original_window = state.model.zones[model_idx].schedule.hours.clone();
 
     state.open_edit_window();
     state.edit_window_down();
@@ -834,10 +834,7 @@ fn edit_window_cancel_does_not_change_model() {
     state.cancel_modal();
 
     assert!(state.modal.is_none());
-    assert_eq!(
-        state.model.zones[model_idx].schedule.window,
-        original_window
-    );
+    assert_eq!(state.model.zones[model_idx].schedule.hours, original_window);
 }
 
 #[test]
@@ -1086,7 +1083,7 @@ fn hours_and_days_are_stored_only_when_they_differ_from_the_defaults() {
     assert!(rendered(&state).contains("6Sat"));
     state.submit_modal().unwrap();
     let place = &state.selected_place().unwrap().place;
-    assert_eq!(place.hours.unwrap().to_string(), "09:30-17:00");
+    assert_eq!(place.hours.as_ref().unwrap().to_string(), "09:30-17:00");
     assert_eq!(place.days.unwrap().to_string(), "Mon-Sat");
 
     // Reopening shows the saved values.
@@ -1309,7 +1306,7 @@ fn hours_presets_apply_to_places_without_their_own() {
     support::set_hours(&mut state.session, "America/New_York", "06:00-12:00");
     let hours = |state: &AppState| -> Vec<String> {
         let zones = state.model.zones.iter();
-        zones.map(|zone| zone.schedule.window.to_string()).collect()
+        zones.map(|zone| zone.schedule.hours.to_string()).collect()
     };
     let mut seen = vec![];
     for _ in 0..4 {
@@ -1339,4 +1336,30 @@ fn hours_presets_apply_to_places_without_their_own() {
     support::set_hours(&mut state.session, "Europe/London", "01:00-02:00");
     state.cycle_hours_preset();
     assert!(state.status.as_ref().unwrap().contains("its own hours"));
+}
+
+#[test]
+fn editing_days_keeps_breaks_and_times_between_slots() {
+    let mut session = support::fixture_session();
+    support::set_hours(&mut session, "Europe/London", "09:15-12:00,13:00-17:45");
+    let mut state = support::state_at(session, support::fixed_now());
+    let row = |state: &AppState| {
+        let is_london = |&index: &usize| state.model.zones[index].label == "London";
+        state.display_order.iter().position(is_london).unwrap()
+    };
+    let hours = |state: &AppState| {
+        let index = state.display_order[row(state)];
+        state.model.zones[index].schedule.hours.to_string()
+    };
+    state.select(row(&state));
+    state.open_edit_window();
+    state.edit_window_toggle_day(Weekday::Monday);
+    state.submit_modal().unwrap();
+    assert_eq!(hours(&state), "09:15-12:00,13:00-17:45");
+
+    state.select(row(&state));
+    state.open_edit_window();
+    state.edit_window_down();
+    state.submit_modal().unwrap();
+    assert_eq!(hours(&state), "09:30-12:00,13:00-17:45");
 }

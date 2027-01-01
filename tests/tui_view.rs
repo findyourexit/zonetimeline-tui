@@ -411,10 +411,10 @@ fn help_pages_wrap_round() {
     let mut state = world_state();
     state.open_help();
     let first = text(&state, 60, 18);
-    assert!(first.contains("1/2"));
-    state.help_page = 1;
-    assert!(text(&state, 60, 18).contains("2/2"));
+    assert!(first.contains("1/3"));
     state.help_page = 2;
+    assert!(text(&state, 60, 18).contains("3/3"));
+    state.help_page = 3;
     assert_eq!(text(&state, 60, 18), first);
 }
 

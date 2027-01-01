@@ -10,7 +10,8 @@ use ratatui::widgets::{
     Widget,
 };
 
-use super::fit;
+use super::{day_and_time_at, fit};
+use crate::core::alerts::format_length;
 use crate::core::cities::Candidate;
 use crate::core::model::ClockFormat;
 use crate::core::windows::{WEEK, Weekdays, day_name};
@@ -45,6 +46,8 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
                 ("e", "Edit working hours and days"),
                 ("w", "Next preset of working hours"),
                 ("D", "Clock changes ahead"),
+                ("A", "Alerts and timers"),
+                ("M", "Stock exchanges / your places"),
                 ("*", "Set or clear home"),
                 ("o", "Cycle sort order"),
                 ("J / K", "Move down / up (Manual)"),
@@ -54,6 +57,7 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
             "Display",
             &[
                 ("m", "Map and table / map / table"),
+                ("V", "Ambient view: a big clock"),
                 ("- / +", "Zoom the map out / in"),
                 ("Ctrl + arrows", "Move the map (or Alt)"),
                 ("0", "Reset both zooms"),
@@ -147,6 +151,7 @@ pub(super) fn render_modal(buffer: &mut Buffer, area: Rect, state: &AppState, pa
             end_selected,
             end_scroll_offset,
             days,
+            hours,
         } => render_edit_window(
             buffer,
             area,
@@ -158,26 +163,71 @@ pub(super) fn render_modal(buffer: &mut Buffer, area: Rect, state: &AppState, pa
             *end_selected,
             *end_scroll_offset,
             *days,
+            hours.windows().len() > 1,
             palette,
         ),
         Modal::GoTo { input, error } => {
-            render_goto(buffer, area, state, input, error.as_deref(), palette);
+            let hints = [
+                format!(
+                    "15:30  3pm  2027-03-28 09:00   time in {}",
+                    state.model.home_label
+                ),
+                "15:30z   UTC      +2h  -45m  +1d   relative".to_string(),
+                String::new(),
+                "Enter go   empty = back to now   Esc cancel".to_string(),
+            ];
+            render_text_box(
+                buffer,
+                area,
+                "Go to",
+                input,
+                error.as_deref(),
+                &hints,
+                palette,
+            );
         }
+        Modal::NewAlert { input, error } => {
+            let hints = [
+                "9am Tokyo       every day at 09:00 in Tokyo",
+                "open New York   when working hours start there",
+                "close NYSE      when that exchange closes",
+                "in 25m          a one-off timer",
+                "",
+                "Enter add   Esc back",
+            ]
+            .map(str::to_string);
+            let error = error.as_deref();
+            render_text_box(buffer, area, "New alert", input, error, &hints, palette);
+        }
+        Modal::Follow { input, error } => {
+            let hints = [
+                "09:00 keeps the places where it is 9 in the",
+                "morning by the sun in the middle of the map",
+                "",
+                "Enter follow   Esc cancel",
+            ]
+            .map(str::to_string);
+            let error = error.as_deref();
+            render_text_box(buffer, area, "Follow a time", input, error, &hints, palette);
+        }
+        Modal::Alerts { selected } => render_alerts(buffer, area, state, *selected, palette),
     }
 }
 
-fn render_goto(
+/// A box to type one line into, with hints below.
+fn render_text_box(
     buffer: &mut Buffer,
     area: Rect,
-    state: &AppState,
+    title: &str,
     input: &str,
     error: Option<&str>,
+    hints: &[String],
     palette: &Palette,
 ) {
-    let popup = centered_rect(area, 60, 8);
+    let popup = centered_rect(area, 60, hints.len() as u16 + 4);
     Clear.render(popup, buffer);
     let muted = palette.style(Role::Muted);
-    Paragraph::new(vec![
+    let mut lines = vec![
         Line::from(vec![
             Span::styled("> ", palette.style(Role::KeyHint)),
             Span::raw(input),
@@ -187,25 +237,83 @@ fn render_goto(
             error.unwrap_or_default(),
             palette.style(Role::Caution),
         )),
-        Line::from(Span::styled(
-            format!(
-                "15:30  3pm  2027-03-28 09:00   time in {}",
-                state.model.home_label
-            ),
+    ];
+    lines.extend(
+        hints
+            .iter()
+            .map(|hint| Line::from(Span::styled(hint.as_str(), muted))),
+    );
+    Paragraph::new(lines)
+        .block(Block::bordered().title(title))
+        .render(popup, buffer);
+}
+
+/// The alerts, then the timers with the time they have left.
+fn render_alerts(
+    buffer: &mut Buffer,
+    area: Rect,
+    state: &AppState,
+    selected: usize,
+    palette: &Palette,
+) {
+    let muted = palette.style(Role::Muted);
+    let clock = state.session.clock;
+    let alerts = state
+        .session
+        .alerts
+        .iter()
+        .map(|alert| alert.describe(clock));
+    let timers = state.timers.iter().map(|timer| {
+        let seconds = timer.ends.duration_since(Timestamp::now()).as_secs();
+        format!(
+            "Timer: {} left, until {}",
+            format_length((seconds.max(0) + 59) / 60),
+            day_and_time_at(state, &state.model.home, timer.ends),
+        )
+    });
+    let items: Vec<String> = alerts.chain(timers).collect();
+
+    let notes = [
+        "Alerts only go off while ztl is open.",
+        "n new   x delete   \u{2191}\u{2193} select   Esc close",
+    ];
+    let wanted = items.len().max(1) as u16 + 5;
+    let popup = centered_rect(area, 60, wanted);
+    Clear.render(popup, buffer);
+    let block = Block::bordered().title(" Alerts ");
+    let inner = block.inner(popup);
+    block.render(popup, buffer);
+    let room = usize::from(inner.height).saturating_sub(3).max(1);
+    let columns = usize::from(inner.width);
+    if items.is_empty() {
+        buffer.set_stringn(
+            inner.x + 1,
+            inner.y,
+            "None yet. Press n to add one.",
+            columns,
             muted,
-        )),
-        Line::from(Span::styled(
-            "15:30z   UTC      +2h  -45m  +1d   relative",
-            muted,
-        )),
-        Line::from(""),
-        Line::from(Span::styled(
-            "Enter go   empty = back to now   Esc cancel",
-            muted,
-        )),
-    ])
-    .block(Block::bordered().title("Go to"))
-    .render(popup, buffer);
+        );
+    }
+    let first = (selected + 1).saturating_sub(room);
+    for (y, (index, text)) in (inner.y..).zip(items.iter().enumerate().skip(first).take(room)) {
+        let style = if index == selected {
+            palette.style(Role::Selected)
+        } else {
+            Style::new()
+        };
+        let text = fit(text, columns.saturating_sub(3));
+        buffer.set_stringn(
+            inner.x,
+            y,
+            format!(" \u{266a} {text:<columns$}"),
+            columns,
+            style,
+        );
+    }
+    for (y, note) in (inner.bottom().saturating_sub(2).max(inner.y + 1)..inner.bottom()).zip(notes)
+    {
+        buffer.set_stringn(inner.x + 1, y, note, columns.saturating_sub(1), muted);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -220,6 +328,7 @@ fn render_edit_window(
     end_selected: usize,
     end_scroll_offset: usize,
     days: Weekdays,
+    has_breaks: bool,
     palette: &Palette,
 ) {
     use crate::tui::forms::{Pane, TIME_SLOTS, format_time_slot};
@@ -388,12 +497,13 @@ fn render_edit_window(
         };
 
         let summary = format!(
-            "Window: {} \u{2014} {}  ({}h {}m){}",
+            "Window: {} \u{2014} {}  ({}h {}m){}{}",
             format_time_slot(start_selected, clock),
             format_time_slot(end_selected, clock),
             dur_h,
             dur_m,
             overnight,
+            if has_breaks { " with breaks" } else { "" },
         );
         let summary_area = Rect::new(inner.x + 1, summary_y, inner.width.saturating_sub(2), 1);
         Paragraph::new(Span::styled(summary, palette.style(Role::Caution)))

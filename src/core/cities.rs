@@ -286,6 +286,13 @@ pub fn short_name(place: &Place) -> String {
     if name.chars().count() <= 4 || matches!(parse_zone(&place.zone), Ok(ZoneHandle::Fixed(_))) {
         return name.to_string();
     }
+    // `NYSE New York` starts with a short name of its own.
+    if let Some((code, _)) = name.split_once(' ')
+        && (2..=5).contains(&code.len())
+        && code.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return code.to_string();
+    }
     // `US/Pacific` is known by its last part.
     let key = fold(name.rsplit('/').next().unwrap_or(name));
     let initials: String = key
@@ -420,6 +427,7 @@ mod tests {
             (Some("San Francisco"), "America/Los_Angeles", "SFO"),
             (Some("Mum"), "Europe/London", "Mum"),
             (Some("Client A Support"), "America/New_York", "CAS"),
+            (Some("NYSE New York"), "America/New_York", "NYSE"),
             (None, "US/Pacific", "PAC"),
             (None, "UTC+5:30", "UTC+5:30"),
             (None, "UTC", "UTC"),

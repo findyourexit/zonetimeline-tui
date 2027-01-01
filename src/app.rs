@@ -74,10 +74,14 @@ pub fn run() -> Result<()> {
     };
 
     let now = Timestamp::now();
-    let session = merge_with_cli(&cli, &file)?;
+    let mut session = merge_with_cli(&cli, &file)?;
     let output = cli
         .output()
         .or_else(|| session.plain.then_some(Output::Plain));
+    // The TUI switches to exchanges itself, so that it can switch back.
+    if cli.exchanges && output.is_some() {
+        session = session.with_exchanges();
+    }
     if output == Some(Output::Watch) {
         return watch(&session);
     }
@@ -90,6 +94,12 @@ pub fn run() -> Result<()> {
 
     let mut state = AppState::new(model, now);
     state.store = Some(store);
+    if cli.exchanges {
+        state.toggle_exchanges();
+    }
+    if cli.ambient {
+        state.open_ambient();
+    }
     state.status = load_error;
     crate::tui::app::run(state)
 }

@@ -4,6 +4,7 @@
 //! All drawing goes through [`render_to_buffer`]. [`Screen`] decides what fits;
 //! each part is then drawn into its own area.
 
+mod ambient;
 mod changes;
 mod dialogs;
 mod table;
@@ -18,6 +19,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
+use crate::core::alerts::format_length;
 use crate::core::model::{ClassifiedWindow, ResolvedZone, ViewMode, WindowTier};
 use crate::core::timezones::ZoneHandle;
 use crate::core::windows::Availability;
@@ -178,15 +180,28 @@ fn draw(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) ->
         Paragraph::new("Window too small").render(area, buffer);
         return targets;
     }
+    if let Some(ambient) = &state.ambient {
+        ambient::render(buffer, area, ambient, state, palette);
+        dialogs::render_modal(buffer, area, state, palette);
+        draw_ringing(buffer, area, state, palette);
+        return targets;
+    }
     let places = state.display_order.len() as u16;
-    let windows = state.model.classified_windows().len() as u16;
+    let windows = if state.shows_exchanges() {
+        1
+    } else {
+        state.model.classified_windows().len() as u16
+    };
     let overlap = table::has_overlap_row(state);
     let screen = Screen::plan(area, state.view, places, overlap, windows, state.show_keys);
 
     targets.chip = draw_top(buffer, screen.top, state, palette);
     targets.map = screen.map;
-    if let Some(area) = screen.map {
-        targets.marks = world::render(buffer, area, state, palette);
+    if let Some(area) = screen.map
+        && let Some(map) = state.map_viewport(area)
+    {
+        let marked = Some(state.selected_zone);
+        targets.marks = world::render(buffer, area, &map, marked, state, palette);
     }
     if let Some(area) = screen.table {
         (targets.bars, targets.rows) = table::render(buffer, area, state, palette, !screen.compact);
@@ -224,7 +239,42 @@ fn draw(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) ->
     if state.show_help {
         dialogs::render_help(buffer, area, state, palette);
     }
+    draw_ringing(buffer, area, state, palette);
     targets
+}
+
+/// Alerts that went off, over everything else until a key is pressed.
+fn draw_ringing(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
+    /// Most alerts shown at once; the latest are at the end.
+    const MOST: usize = 4;
+    if state.ringing.is_empty() {
+        return;
+    }
+    let latest = &state.ringing[state.ringing.len().saturating_sub(MOST)..];
+    let longest = latest.iter().map(|text| width(text)).max().unwrap_or(0);
+    let columns = (longest as u16 + 6).min(area.width);
+    let rows = (latest.len() as u16 + 2).min(area.height);
+    let spot = Rect::new(
+        area.x + (area.width - columns) / 2,
+        area.y + u16::from(area.height > rows),
+        columns,
+        rows,
+    );
+    let style = palette
+        .style(Role::SelectedActive)
+        .add_modifier(Modifier::BOLD);
+    for y in spot.rows() {
+        buffer.set_string(
+            y.x,
+            y.y,
+            " ".repeat(y.width.into()),
+            Style::reset().patch(style),
+        );
+    }
+    for (y, text) in (spot.y + 1..spot.bottom()).zip(latest) {
+        let text = fit(text, usize::from(columns).saturating_sub(5));
+        buffer.set_stringn(spot.x + 2, y, format!("♪ {text}"), columns.into(), style);
+    }
 }
 
 /// Columns `text` takes up on screen.
@@ -294,6 +344,20 @@ fn draw_top(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette
 fn draw_best(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
     let windows = state.model.classified_windows();
     let muted = palette.style(Role::Muted);
+    if state.shows_exchanges() {
+        let note = [
+            "Regular hours",
+            "public holidays and half days not included",
+            "M your places",
+        ];
+        let mut shown = note.len();
+        while shown > 2 && width(&note[..shown].join(" · ")) + 1 > area.width.into() {
+            shown -= 1;
+        }
+        let text = fit(&note[..shown].join(" · "), usize::from(area.width) - 1);
+        buffer.set_string(area.x + 1, area.y, text, palette.style(Role::Caution));
+        return;
+    }
     if windows.is_empty() {
         buffer.set_string(area.x + 1, area.y, "Best  no shared hours", muted);
         return;
@@ -402,13 +466,18 @@ fn facts(zone: &ResolvedZone, state: &AppState, palette: &Palette) -> Vec<Vec<Sp
     ]];
 
     let availability = zone.availability(instant, state.shoulder_minutes());
-    let (word, role) = table::status(availability);
+    let (word, role) = table::status(availability, state);
     let next = next_change_of_work(zone, instant).map_or_else(String::new, |change| {
         if availability == Availability::Core {
             format!(" until {}", clock(change))
         } else {
             let minutes = change.duration_since(instant).as_mins();
-            format!(", core in {}", format_length(minutes))
+            let verb = if state.shows_exchanges() {
+                "opens"
+            } else {
+                "core"
+            };
+            format!(", {verb} in {}", format_length(minutes))
         }
     });
     facts.push(vec![
@@ -499,6 +568,10 @@ fn draw_keys(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palett
         ("?", "help"),
         ("q", "quit"),
     ];
+    if state.shows_exchanges() {
+        keys.retain(|(key, _)| !matches!(*key, "a" | "e" | "*" | "x" | "J/K"));
+        keys.insert(2, ("M", "your places"));
+    }
     let length = |keys: &[(&str, &str)]| -> usize {
         keys.iter().map(|(k, d)| width(k) + width(d) + 3).sum()
     };
@@ -516,7 +589,11 @@ fn draw_keys(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palett
 
 /// The time in `zone`, with the day if it is not the same day at home.
 fn day_and_time(state: &AppState, zone: &ZoneHandle) -> String {
-    let instant = state.instant();
+    day_and_time_at(state, zone, state.instant())
+}
+
+/// The same at some `instant`, against the day at home then.
+fn day_and_time_at(state: &AppState, zone: &ZoneHandle, instant: Timestamp) -> String {
     let local = zone.local_time(instant);
     let time = state.session.clock.time(local.time());
     if local.date() == state.model.home.local_time(instant).date() {
@@ -538,23 +615,4 @@ fn format_delta(minutes: i64) -> String {
 /// A signed time difference in seconds, e.g. `+5h30m`.
 fn format_gap(seconds: i32) -> String {
     format_delta(i64::from(seconds) / 60)
-}
-
-/// A length of time, e.g. `45m`, `2h15m`, `3d4h`.
-fn format_length(minutes: i64) -> String {
-    let parts = [
-        (minutes / 1440, 'd'),
-        (minutes / 60 % 24, 'h'),
-        (minutes % 60, 'm'),
-    ];
-    let text: String = parts
-        .iter()
-        .filter(|(value, _)| *value > 0)
-        .map(|(value, unit)| format!("{value}{unit}"))
-        .collect();
-    if text.is_empty() {
-        "0m".to_string()
-    } else {
-        text
-    }
 }

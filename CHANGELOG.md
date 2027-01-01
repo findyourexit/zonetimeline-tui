@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Stock exchanges.** <kbd>M</kbd> or `--exchanges` swaps your places for ten major exchanges and their trading hours, lunch breaks included. Public holidays are not.
+- **Alerts.** <kbd>A</kbd> adds alerts for a time somewhere (`9am Tokyo`), for opening and closing (`open New York`, `close NYSE`) and timers (`in 25m`). They show a message, ring the bell and send a desktop notification while `ztl` is open.
+- **The ambient view.** <kbd>V</kbd> or `--ambient` shows a big clock that goes through your places, over a map that turns to each of them. The map can also stay still or follow a time of day.
+- **Breaks in working hours**, such as `hours = "09:00-12:00,13:00-17:00"` in the config.
+
 ## [0.9.0] - 2027-01-01
 
 ### Added

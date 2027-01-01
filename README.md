@@ -93,6 +93,8 @@ ztl list
 | `--watch`         | The same, updating every minute         |
 | `--json`          | Print times and best times as JSON      |
 | `--once`          | Print the main screen and exit          |
+| `--exchanges`     | Show stock exchanges, not your places   |
+| `--ambient`       | Open the ambient view                   |
 | `--no-mouse`      | Leave the mouse to the terminal         |
 | `--reset`         | Restore the default places and settings |
 | `list`            | Print supported timezone names and exit |
@@ -147,6 +149,41 @@ Press <kbd>Enter</kbd> to focus on the selected place: the others fade on the ma
 
 Press <kbd>D</kbd> for the next clock change in every place, and what it does to the gap to home. Changes within 30 days stand out. A gap that moves means a regular meeting moves too, for one of you.
 
+### Stock Exchanges
+
+Press <kbd>M</kbd> to swap your places for ten major stock exchanges and their trading hours, and <kbd>M</kbd> again to go back. Tokyo, Hong Kong and Shanghai close for lunch, and the bars show it. `--exchanges` starts there, and also works with `--line`, `--json` and the other output modes.
+
+These are regular hours only: **public holidays, half days and auctions are not included.**
+
+### Alerts
+
+Press <kbd>A</kbd> for your alerts, then <kbd>n</kbd> to add one:
+
+| Type             | Goes off                                  |
+|------------------|-------------------------------------------|
+| `9am Tokyo`      | Every day at 09:00 in Tokyo               |
+| `open New York`  | When working hours start there            |
+| `close NYSE`     | When that exchange closes, for lunch too  |
+| `in 25m`, `2h`   | Once, as a timer                          |
+
+Without a place, the selected one is meant. An alert shows a message in `ztl` until you press a key, rings the terminal's bell and shows a desktop notification. **Alerts only go off while `ztl` is open.** All but timers are saved.
+
+On Linux, desktop notifications need `notify-send`.
+
+### The Ambient View
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/ambient.gif" alt="A big clock below the world map, which turns to each place in turn" width="800" />
+</p>
+
+Press <kbd>V</kbd>, or start with `--ambient`, for a big clock to leave on a spare screen. It shows home for 30 seconds, then each place for 12, and the map turns to each of them. <kbd>Left</kbd> and <kbd>Right</kbd> hold a place, and <kbd>Space</kbd> goes back to taking turns.
+
+<kbd>m</kbd> changes what the map does, and your choice is saved:
+
+- `drift`: turn to each place, then drift slowly west.
+- `still`: stay where it is.
+- `follow`: keep the places where it is a certain time by the sun in the middle, so the map goes round once a day. That is noon until you press <kbd>g</kbd> and type another.
+
 ### The Mouse
 
 - **Click** a row, a dot or a label to select that place, the bars to go to that time, or the clock at the top right to return to now.
@@ -196,6 +233,9 @@ The list covers cities of 50,000 people or more, plus capitals. For anywhere sma
 | <kbd>Enter</kbd>                                                | Focus on a place, or stop   |
 | <kbd>*</kbd>                                                    | Set or clear home           |
 | <kbd>D</kbd>                                                    | Clock changes ahead         |
+| <kbd>A</kbd>                                                    | Alerts and timers           |
+| <kbd>M</kbd>                                                    | Stock exchanges, or places  |
+| <kbd>V</kbd>                                                    | Ambient view                |
 | <kbd>m</kbd>                                                    | Map and table, map, table   |
 | <kbd>-</kbd> / <kbd>+</kbd>                                     | Zoom the map out / in       |
 | <kbd>Ctrl</kbd> or <kbd>Alt</kbd> + arrows                      | Move a zoomed map           |
@@ -296,7 +336,7 @@ ztl --json | jq '.time as $now | [.best_times[] | select(.start > $now)][0]'
 }
 ```
 
-- `places` are in the order the table shows them. `status` is `core`, `shoulder` or `off`.
+- `places` are in the order the table shows them. `status` is `core`, `shoulder` or `off`. `working_hours` has commas between parts if there are breaks.
 - `best_times` has the best first, within `range`: the whole day at home, or what `--nhours` sets. `quality` is `ideal`, `feasible` or `fallback`. `places` is how many it suits, out of `of`.
 - `zone`, `abbreviation`, `location` and `next_clock_change` are `null` where there is none to give, as for `UTC+5:30`.
 - New fields may appear. `format` changes if anything else does.
@@ -314,7 +354,7 @@ Config discovery is asymmetric by design:
 - Reads check the new config first, then fall back to the legacy path.
 - Writes always target the new config unless `--config PATH` is specified.
 - `--config PATH` acts as both the load override and the save target.
-- Changes to your places, home, sort order, default working hours, clock, theme, map labels, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
+- Changes to your places, home, sort order, default working hours, clock, theme, map labels, alerts, ambient map, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
 - Places given on the command line are for that session. Press <kbd>s</kbd> to keep them.
 - If the file has an error, the TUI opens with the defaults and never overwrites it.
 - `--reset` restores the defaults and keeps the old file as `config.toml.bak`.
@@ -343,12 +383,19 @@ night_shade = 100
 overlap_row = true
 mouse = true
 theme = "midnight"
+ambient_map = "drift"
+ambient_follow = "12:00"
 
 [overlap]
 default_window = "09:00-17:00"
 default_days = "Mon-Fri"
 shoulder_hours = 1
 hours_presets = ["09:00-17:00", "08:00-18:00", "10:00-19:00", "07:00-15:00"]
+
+[alerts]
+list = ["09:00 Tokyo", "open New York", "close NYSE"]
+bell = true
+desktop = true
 
 [home]
 zone = "Europe/London"
@@ -365,11 +412,13 @@ days = "Sun-Thu"
 ```
 
 - **Places** need a `zone`: an IANA name, `local`, `UTC`, or an offset such as `UTC+5:30`. `name` is optional, and lets two places share a zone. `location` is an optional `[latitude, longitude]` for the map; adding a city fills it in. Unset `hours` and `days` follow the `[overlap]` defaults. `color` is a number from 1 to 10, chosen for you when unset.
-- **Hours** are `HH:MM-HH:MM` in local time and may cross midnight. An overnight shift belongs to the day it starts, so `22:00-06:00` on `Mon-Fri` runs into Saturday morning.
+- **Hours** are `HH:MM-HH:MM` in local time and may cross midnight. An overnight shift belongs to the day it starts, so `22:00-06:00` on `Mon-Fri` runs into Saturday morning. For breaks, list each part: `09:00-12:00,13:00-17:00`. Editing with <kbd>e</kbd> changes the start and end and keeps the breaks.
 - **Presets**: <kbd>w</kbd> switches `default_window` to the next of `hours_presets`. Places with their own `hours` keep them.
 - **Days** are a range (`Mon-Fri`, `Sun-Thu`), a list (`Mon,Wed`), `daily` or `none`.
 - **Colours**: `bar_color` is `city` or `status`, and `land_color` is `neutral` or `closest`. `theme` is one of those under [Themes](#themes).
 - **Display**: `clock` is `24h` or `12h` (`--plain` always uses 24 hours), `map_labels` is `time` or `zone`, and `night_shade` is a percentage from 0 to 100.
+- **Ambient view**: `ambient_map` is `drift`, `still` or `follow`, and `ambient_follow` is the time that `follow` keeps in the middle.
+- **Alerts** are written as you would type them. `bell` and `desktop` turn off those two ways of telling you.
 - Other `[general]` fields are `nhours`, `anchor_time` (`HH:MM` in UTC), `width` (plain-text output only) and `plain`. `sort_mode` is one of `utc_offset_asc`, `utc_offset_desc`, `label_asc`, `label_desc` or `manual`.
 
 ### Upgrading from 0.4
@@ -395,6 +444,7 @@ vhs tapes/timeline.tape  # main screen     -> assets/timeline.gif
 vhs tapes/map.tape       # world map       -> assets/map.gif
 vhs tapes/manage.tape    # zone management -> assets/manage.gif
 vhs tapes/themes.tape    # themes          -> assets/themes.gif
+vhs tapes/ambient.tape   # ambient view    -> assets/ambient.gif
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for more details.
