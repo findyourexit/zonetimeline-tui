@@ -281,3 +281,61 @@ fn json_has_the_documented_shape() {
         );
     }
 }
+
+#[test]
+fn unknown_settings_are_mentioned_beside_the_output_not_in_it() {
+    let ztl = Ztl::new("version = 2\n[general]\nthme = \"nord\"\n");
+    let output = ztl.command(&["--json", "Tokyo"]).output().unwrap();
+    assert!(output.status.success());
+    serde_json::from_slice::<Value>(&output.stdout).expect("nothing but JSON");
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        errors,
+        "ztl: Unknown settings in the config: thme (general)\n"
+    );
+}
+
+#[test]
+fn shoulder_hours_stop_at_a_day() {
+    let ztl = Ztl::new("version = 2\n");
+    let run = |hours| {
+        ztl.command(&["--json", "--shoulder-hours", hours, "Tokyo"])
+            .output()
+            .unwrap()
+    };
+    assert!(run("24").status.success());
+    let output = run("25");
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("25 is not in 0..=24")
+    );
+}
+
+#[test]
+fn every_shell_gets_completions() {
+    let ztl = Ztl::new("version = 2\n");
+    for shell in ["bash", "elvish", "fish", "powershell", "zsh"] {
+        let output = ztl.command(&["completions", shell]).output().unwrap();
+        let script = String::from_utf8(output.stdout).unwrap();
+        assert!(output.status.success(), "{shell}");
+        for word in ["exchanges", "completions"] {
+            assert!(script.contains(word), "{shell}: {word}");
+        }
+    }
+}
+
+#[test]
+fn a_list_read_in_part_is_not_an_error() {
+    let ztl = Ztl::new("version = 2\n");
+    let mut child = ztl
+        .command(&["list"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+}

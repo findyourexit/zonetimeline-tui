@@ -3,12 +3,11 @@ name = "zonetimeline-tui"
 version = "0.11.0"
 edition = "2024"
 rust-version = "1.88"
-description = "A terminal tool for visually comparing time zones"
+description = "A world clock for the terminal that finds the best times to meet"
 authors = ["Tom Larcher <tom.larcher@gmail.com>"]
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/findyourexit/zonetimeline-tui"
-homepage = "https://github.com/findyourexit/zonetimeline-tui"
 keywords = ["timezone", "tui", "terminal", "cli", "ratatui"]
 categories = ["command-line-utilities", "date-and-time"]
 exclude = [
@@ -45,6 +44,7 @@ online = []
 [dependencies]
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
+clap_complete = "4.6"
 crossterm = "0.29"
 directories = "6"
 iana-time-zone = "0.1"
@@ -52,6 +52,7 @@ iana-time-zone = "0.1"
 jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
+serde_ignored = "0.1"
 serde_json = "1"
 thiserror = "2"
 toml = "1"
