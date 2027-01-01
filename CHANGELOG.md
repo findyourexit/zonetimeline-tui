@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-01
+
 ### Added
 
 - **A new main screen.** The map and the table now show together, and <kbd>m</kbd> switches between both, the map alone and the table alone. Each place has its own colour on the map, in the table and on its bar.
