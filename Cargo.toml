@@ -19,6 +19,8 @@ exclude = [
     "/CODE_OF_CONDUCT.md",
     "/CONTRIBUTING.md",
     "/SECURITY.md",
+    # The README links to these on GitHub, and crates.io takes 10 MB at most.
+    "/assets",
     "/clippy.toml",
     "/deny.toml",
     "/renovate.json",
