@@ -8,7 +8,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use chrono::{DateTime, Timelike, Utc};
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -20,7 +21,7 @@ use ratatui::widgets::{
 
 use crate::core::model::{MinuteClass, ResolvedZone, ViewMode};
 use crate::core::timezones::ZoneHandle;
-use crate::core::windows::{Availability, WEEK, Weekdays};
+use crate::core::windows::{Availability, WEEK, Weekdays, day_name};
 use crate::tui::forms::Modal;
 use crate::tui::map::canvas::BrailleCanvas;
 use crate::tui::map::locations::{Placement, locate};
@@ -201,18 +202,19 @@ fn instant_title(state: &AppState) -> String {
         None => "Live".to_string(),
         Some(pinned) => {
             let minutes =
-                pinned.timestamp().div_euclid(60) - state.now_utc.timestamp().div_euclid(60);
+                pinned.as_second().div_euclid(60) - state.now_utc.as_second().div_euclid(60);
             format!("Pinned {}", format_delta(minutes))
         }
     };
     let home = state.model.home.local_time(instant);
     let mut title = format!(
         "{mode} · {} {}",
-        home.format("%a %d %b %Y %H:%M"),
+        home.strftime("%a %d %b %Y %H:%M"),
         state.model.home_label,
     );
     if state.model.home != ZoneHandle::UTC {
-        title.push_str(&instant.format(" · %H:%M UTC").to_string());
+        let utc = Offset::UTC.to_datetime(instant);
+        title.push_str(&utc.strftime(" · %H:%M UTC").to_string());
     }
     title
 }
@@ -419,7 +421,7 @@ fn render_timeline(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &
         let local = state
             .model
             .home
-            .local_time(timeline_start + chrono::Duration::minutes(minute));
+            .local_time(timeline_start + SignedDuration::from_mins(minute));
         (local.hour(), local.minute())
     };
     for (off, hour) in ribbon::hour_ticks(total_minutes, label_every, home_clock) {
@@ -464,7 +466,7 @@ fn render_timeline(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &
 
         let coverage =
             ribbon::column_coverage(ribbon_w_usize, total_minutes, RIBBON_BLUR_CELLS, |m| {
-                let instant = timeline_start + chrono::Duration::minutes(m);
+                let instant = timeline_start + SignedDuration::from_mins(m);
                 zone.availability(instant, shoulder_minutes)
             });
         for (i, counts) in coverage.iter().enumerate() {
@@ -487,7 +489,7 @@ fn render_timeline(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &
         write_text(buffer, 0, strip_row, &lbl, palette.style(Role::PanelTitle));
         for c in 0..ribbon_w_usize {
             let m = ((c as f64 + 0.5) * m_per_col) as i64;
-            let instant = timeline_start + chrono::Duration::minutes(m);
+            let instant = timeline_start + SignedDuration::from_mins(m);
             let (in_count, reach_count) =
                 crate::core::model::reach_counts(&state.model.zones, instant, shoulder_minutes);
             let class = ribbon::overlap_class(in_count, reach_count, total_zones);
@@ -595,8 +597,8 @@ fn best_window_summary(state: &AppState, total_zones: usize, palette: &Palette) 
             (
                 format!(
                     "Best  {}–{} {} · {}m · {reach} · {tag}",
-                    state.model.home.local_time(w.start_utc).format("%H:%M"),
-                    state.model.home.local_time(w.end_utc).format("%H:%M"),
+                    state.model.home.local_time(w.start_utc).strftime("%H:%M"),
+                    state.model.home.local_time(w.end_utc).strftime("%H:%M"),
                     state.model.home_label,
                     w.duration_minutes,
                 ),
@@ -860,7 +862,7 @@ fn inspector_lines(state: &AppState, palette: &Palette) -> Vec<Line<'static>> {
                 .model
                 .home
                 .local_time(cursor_instant)
-                .format("%a %H:%M")
+                .strftime("%a %H:%M")
         ),
         palette.style(Role::Heading),
     )));
@@ -883,7 +885,7 @@ fn inspector_lines(state: &AppState, palette: &Palette) -> Vec<Line<'static>> {
         lines.push(Line::from(vec![
             Span::styled(format!("{label:<18}"), label_style),
             Span::styled(
-                format!(" {} ", local.format("%a %H:%M")),
+                format!(" {} ", local.strftime("%a %H:%M")),
                 Style::new().bold(),
             ),
             Span::styled(badge.to_string(), palette.style(badge_role)),
@@ -916,7 +918,7 @@ fn format_window_times(
     zone: &ZoneHandle,
     window: &crate::core::model::ClassifiedWindow,
 ) -> (String, String) {
-    let local = |instant| zone.local_time(instant).format("%H:%M").to_string();
+    let local = |instant| zone.local_time(instant).strftime("%H:%M").to_string();
     (local(window.start_utc), local(window.end_utc))
 }
 
@@ -1277,7 +1279,7 @@ fn render_edit_window(
         let mut spans = vec![Span::styled("Days:   ", palette.style(Role::Caution))];
         for (index, day) in WEEK.into_iter().enumerate() {
             let name = if days.contains(day) {
-                Span::styled(format!("{day} "), palette.style(Role::Good))
+                Span::styled(format!("{} ", day_name(day)), palette.style(Role::Good))
             } else {
                 Span::styled("\u{b7}\u{b7}\u{b7} ", palette.style(Role::Muted))
             };
@@ -1662,7 +1664,7 @@ fn render_map_canvas(
     area: Rect,
     state: &AppState,
     palette: &Palette,
-    cursor: DateTime<Utc>,
+    cursor: Timestamp,
 ) {
     let (cols, rows) = (area.width, area.height);
     if cols == 0 || rows == 0 {
@@ -1754,7 +1756,7 @@ fn render_map_canvas(
 }
 
 /// Build a marker for every place.
-fn collect_markers(state: &AppState, cursor: DateTime<Utc>, sun: &SunPosition) -> Vec<MapMarker> {
+fn collect_markers(state: &AppState, cursor: Timestamp, sun: &SunPosition) -> Vec<MapMarker> {
     let now = state.now_utc;
     let shoulder_minutes = state.session.shoulder_hours * 60;
     let mut markers = Vec::with_capacity(state.display_order.len());
@@ -1769,7 +1771,7 @@ fn collect_markers(state: &AppState, cursor: DateTime<Utc>, sun: &SunPosition) -
             placement: loc.placement,
             role,
             night: solar::is_night(sun, loc.lat, loc.lon),
-            time: zone.handle.local_time(cursor).format("%H:%M").to_string(),
+            time: zone.handle.local_time(cursor).strftime("%H:%M").to_string(),
             selected: state.selected_zone == display_idx,
         });
     }
@@ -1920,7 +1922,7 @@ fn render_map_status(
     area: Rect,
     state: &AppState,
     palette: &Palette,
-    cursor: DateTime<Utc>,
+    cursor: Timestamp,
 ) {
     let Some(zone) = state.selected_place() else {
         return;
@@ -1942,7 +1944,7 @@ fn render_map_status(
         Span::styled(
             zone.handle
                 .local_time(cursor)
-                .format("%a %H:%M ")
+                .strftime("%a %H:%M ")
                 .to_string(),
             Style::new().add_modifier(Modifier::BOLD),
         ),
@@ -1962,7 +1964,6 @@ mod map_tests {
     use crate::core::place::Place;
     use crate::tui::palette::{Capability, Palette};
     use crate::tui::state::AppState;
-    use chrono::{TimeZone, Utc};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
@@ -1988,7 +1989,7 @@ mod map_tests {
     }
 
     fn sample_map_state() -> AppState {
-        let now = Utc.with_ymd_and_hms(2026, 4, 1, 12, 0, 0).unwrap();
+        let now = "2026-04-01T12:00:00Z".parse().unwrap();
         let session = SessionConfig {
             places: vec![Place::new("America/New_York"), Place::new("Asia/Kolkata")],
             ..Default::default()

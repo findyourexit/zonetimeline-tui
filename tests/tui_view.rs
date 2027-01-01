@@ -6,7 +6,7 @@
 
 mod support;
 
-use chrono::NaiveTime;
+use jiff::civil::time;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use zonetimeline_tui::core::model::ViewMode;
@@ -19,7 +19,7 @@ use zonetimeline_tui::tui::view::render_to_buffer_with_palette;
 fn fixed_state(nhours: u16) -> AppState {
     let mut seed = support::fixture_session();
     seed.nhours = Some(nhours);
-    seed.anchor_time = Some(NaiveTime::from_hms_opt(12, 0, 0).unwrap());
+    seed.anchor_time = Some(time(12, 0, 0, 0));
     seed.places = support::places(&[
         "America/Los_Angeles",
         "America/New_York",

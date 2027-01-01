@@ -1,13 +1,13 @@
 #![allow(dead_code)] // Each test binary uses a different subset.
 
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use zonetimeline_tui::core::model::{ComparisonModel, SessionConfig};
 use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::tui::state::AppState;
 
 /// Wednesday 1 April 2026, 12:30 UTC.
-pub fn fixed_now() -> chrono::DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 4, 1, 12, 30, 0).unwrap()
+pub fn fixed_now() -> Timestamp {
+    "2026-04-01T12:30:00Z".parse().unwrap()
 }
 
 pub fn places(zones: &[&str]) -> Vec<Place> {
@@ -27,7 +27,7 @@ pub fn session_with(zones: &[&str]) -> SessionConfig {
     }
 }
 
-pub fn state_at(session: SessionConfig, now: chrono::DateTime<Utc>) -> AppState {
+pub fn state_at(session: SessionConfig, now: Timestamp) -> AppState {
     let instant = session.pinned_start(now).unwrap_or(now);
     AppState::new(ComparisonModel::build(session, instant).unwrap(), now)
 }

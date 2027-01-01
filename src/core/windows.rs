@@ -8,7 +8,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Datelike, FixedOffset, Timelike, Weekday};
+use jiff::civil::{DateTime, Weekday};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -134,14 +134,34 @@ fn parse_time(input: &str) -> Option<u16> {
 
 /// Monday-first week, matching the bit order of [`Weekdays`].
 pub const WEEK: [Weekday; 7] = [
-    Weekday::Mon,
-    Weekday::Tue,
-    Weekday::Wed,
-    Weekday::Thu,
-    Weekday::Fri,
-    Weekday::Sat,
-    Weekday::Sun,
+    Weekday::Monday,
+    Weekday::Tuesday,
+    Weekday::Wednesday,
+    Weekday::Thursday,
+    Weekday::Friday,
+    Weekday::Saturday,
+    Weekday::Sunday,
 ];
+
+/// Short English name of `day`, e.g. `Mon`.
+pub const fn day_name(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Monday => "Mon",
+        Weekday::Tuesday => "Tue",
+        Weekday::Wednesday => "Wed",
+        Weekday::Thursday => "Thu",
+        Weekday::Friday => "Fri",
+        Weekday::Saturday => "Sat",
+        Weekday::Sunday => "Sun",
+    }
+}
+
+/// Parse a short or full English weekday name in any case.
+fn parse_day(name: &str) -> Option<Weekday> {
+    WEEK.into_iter().find(|day| {
+        name.eq_ignore_ascii_case(day_name(*day)) || name.eq_ignore_ascii_case(&format!("{day:?}"))
+    })
+}
 
 /// A set of weekdays, written as `Mon-Fri`, `Sun-Thu`, `Mon,Wed`, `daily` or `none`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,7 +180,7 @@ impl Weekdays {
     pub const DAILY: Self = Self(0b111_1111);
 
     const fn bit(day: Weekday) -> u8 {
-        1 << day.num_days_from_monday()
+        1 << day.to_monday_zero_offset()
     }
 
     /// Whether `day` is in the set.
@@ -179,7 +199,7 @@ impl FromStr for Weekdays {
 
     fn from_str(input: &str) -> Result<Self, WindowError> {
         let error = || WindowError::InvalidDays(input.to_string());
-        let day = |name: &str| name.trim().parse::<Weekday>().map_err(|_| error());
+        let day = |name: &str| parse_day(name.trim()).ok_or_else(error);
         match input.trim().to_ascii_lowercase().as_str() {
             "daily" => return Ok(Self::DAILY),
             "none" => return Ok(Self(0)),
@@ -194,7 +214,7 @@ impl FromStr for Weekdays {
             let mut current = first;
             days.0 |= Self::bit(current);
             while current != last {
-                current = current.succ();
+                current = current.next();
                 days.0 |= Self::bit(current);
             }
         }
@@ -222,18 +242,18 @@ impl fmt::Display for Weekdays {
         // is a ring, so Sun-Thu counts.
         let mut starts = WEEK
             .iter()
-            .filter(|day| self.contains(**day) && !self.contains(day.pred()));
+            .filter(|day| self.contains(**day) && !self.contains(day.previous()));
         if let (Some(first), None, true) = (starts.next(), starts.next(), self.0.count_ones() > 2) {
             let mut last = *first;
-            while self.contains(last.succ()) {
-                last = last.succ();
+            while self.contains(last.next()) {
+                last = last.next();
             }
-            return write!(f, "{first}-{last}");
+            return write!(f, "{}-{}", day_name(*first), day_name(last));
         }
-        let names: Vec<String> = WEEK
+        let names: Vec<&str> = WEEK
             .iter()
             .filter(|day| self.contains(**day))
-            .map(Weekday::to_string)
+            .map(|day| day_name(*day))
             .collect();
         f.write_str(&names.join(","))
     }
@@ -254,19 +274,15 @@ pub struct Schedule {
 
 impl Schedule {
     /// Classify a local wall-clock time, with `shoulder_minutes` on each side of a shift.
-    pub fn availability(
-        &self,
-        local: DateTime<FixedOffset>,
-        shoulder_minutes: u16,
-    ) -> Availability {
-        let minute = (local.hour() * 60 + local.minute()) as i32;
+    pub fn availability(&self, local: DateTime, shoulder_minutes: u16) -> Availability {
+        let minute = i32::from(local.hour()) * 60 + i32::from(local.minute());
         let shoulder = i32::from(shoulder_minutes);
         let length = self.window.length_minutes();
         let today = local.weekday();
         let mut near_shift = false;
         // Yesterday's shift may still be running, and tomorrow's shoulder may
         // already have begun.
-        for (day, starts_on) in [(-1, today.pred()), (0, today), (1, today.succ())] {
+        for (day, starts_on) in [(-1, today.previous()), (0, today), (1, today.next())] {
             if !self.days.contains(starts_on) {
                 continue;
             }
@@ -292,8 +308,8 @@ mod tests {
 
     /// Availability at `time` on a day in the week of Monday 4 January 2027.
     fn at(schedule: &Schedule, day: Weekday, time: &str, shoulder: u16) -> Availability {
-        let date = 4 + day.num_days_from_monday();
-        let local = DateTime::parse_from_rfc3339(&format!("2027-01-{date:02}T{time}:00Z")).unwrap();
+        let date = 4 + day.to_monday_zero_offset();
+        let local = format!("2027-01-{date:02}T{time}:00").parse().unwrap();
         schedule.availability(local, shoulder)
     }
 
@@ -317,27 +333,27 @@ mod tests {
             ("17:59", Shoulder),
             ("18:00", Off),
         ] {
-            assert_eq!(at(&s, Weekday::Wed, time, 60), expected, "{time}");
+            assert_eq!(at(&s, Weekday::Wednesday, time, 60), expected, "{time}");
         }
-        assert_eq!(at(&s, Weekday::Wed, "08:59", 0), Off);
-        assert_eq!(at(&s, Weekday::Wed, "17:00", 0), Off);
+        assert_eq!(at(&s, Weekday::Wednesday, "08:59", 0), Off);
+        assert_eq!(at(&s, Weekday::Wednesday, "17:00", 0), Off);
     }
 
     #[test]
     fn overnight_shift_belongs_to_the_day_it_starts() {
         let s = schedule("22:00-06:00", "Mon-Fri");
         for (day, time, expected) in [
-            (Weekday::Fri, "23:00", Core),
-            (Weekday::Sat, "05:59", Core), // Friday's shift
-            (Weekday::Sat, "06:30", Shoulder),
-            (Weekday::Sat, "23:00", Off),
-            (Weekday::Sun, "23:00", Off),
-            (Weekday::Mon, "03:00", Off), // Sunday has no shift
-            (Weekday::Mon, "21:30", Shoulder),
-            (Weekday::Tue, "03:00", Core), // Monday's shift
-            (Weekday::Tue, "12:00", Off),
+            (Weekday::Friday, "23:00", Core),
+            (Weekday::Saturday, "05:59", Core), // Friday's shift
+            (Weekday::Saturday, "06:30", Shoulder),
+            (Weekday::Saturday, "23:00", Off),
+            (Weekday::Sunday, "23:00", Off),
+            (Weekday::Monday, "03:00", Off), // Sunday has no shift
+            (Weekday::Monday, "21:30", Shoulder),
+            (Weekday::Tuesday, "03:00", Core), // Monday's shift
+            (Weekday::Tuesday, "12:00", Off),
         ] {
-            assert_eq!(at(&s, day, time, 60), expected, "{day} {time}");
+            assert_eq!(at(&s, day, time, 60), expected, "{day:?} {time}");
         }
     }
 
@@ -347,26 +363,26 @@ mod tests {
             window: WorkWindow::default(),
             days: Weekdays::default(),
         };
-        assert_eq!(at(&s, Weekday::Fri, "10:00", 60), Core);
-        assert_eq!(at(&s, Weekday::Sat, "10:00", 60), Off);
-        assert_eq!(at(&s, Weekday::Sun, "10:00", 60), Off);
+        assert_eq!(at(&s, Weekday::Friday, "10:00", 60), Core);
+        assert_eq!(at(&s, Weekday::Saturday, "10:00", 60), Off);
+        assert_eq!(at(&s, Weekday::Sunday, "10:00", 60), Off);
     }
 
     #[test]
     fn shoulder_reaches_across_midnight_only_next_to_a_working_day() {
         let s = schedule("00:30-08:00", "Mon-Fri");
-        assert_eq!(at(&s, Weekday::Mon, "23:45", 60), Shoulder); // before Tuesday
-        assert_eq!(at(&s, Weekday::Fri, "23:45", 60), Off); // before Saturday
-        assert_eq!(at(&s, Weekday::Sun, "23:45", 60), Shoulder); // before Monday
+        assert_eq!(at(&s, Weekday::Monday, "23:45", 60), Shoulder); // before Tuesday
+        assert_eq!(at(&s, Weekday::Friday, "23:45", 60), Off); // before Saturday
+        assert_eq!(at(&s, Weekday::Sunday, "23:45", 60), Shoulder); // before Monday
     }
 
     #[test]
     fn equal_start_and_end_means_all_day() {
         let s = schedule("09:00-09:00", "Mon");
-        assert_eq!(at(&s, Weekday::Mon, "08:00", 0), Off);
-        assert_eq!(at(&s, Weekday::Mon, "09:00", 0), Core);
-        assert_eq!(at(&s, Weekday::Tue, "08:59", 0), Core);
-        assert_eq!(at(&s, Weekday::Tue, "09:00", 0), Off);
+        assert_eq!(at(&s, Weekday::Monday, "08:00", 0), Off);
+        assert_eq!(at(&s, Weekday::Monday, "09:00", 0), Core);
+        assert_eq!(at(&s, Weekday::Tuesday, "08:59", 0), Core);
+        assert_eq!(at(&s, Weekday::Tuesday, "09:00", 0), Off);
     }
 
     #[test]

@@ -37,12 +37,12 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-chrono = { version = "0.4", default-features = true }
-chrono-tz = "0.10"
 clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"
 directories = "6"
 iana-time-zone = "0.1"
+# Always the bundled time zone data, so every platform shows the same zones and times.
+jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

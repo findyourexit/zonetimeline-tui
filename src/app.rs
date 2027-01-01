@@ -6,8 +6,8 @@
 use std::io::IsTerminal;
 
 use anyhow::Result;
-use chrono::Utc;
 use clap::Parser;
+use jiff::Timestamp;
 
 use crate::cli::{Cli, Command};
 use crate::config::{
@@ -62,7 +62,7 @@ pub fn run() -> Result<()> {
         }
     };
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let session = merge_with_cli(&cli, &file);
     let instant = session.pinned_start(now).unwrap_or(now);
     let model = ComparisonModel::build(session, instant)?;

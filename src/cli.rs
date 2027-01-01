@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
-use chrono::NaiveTime;
 use clap::{Parser, Subcommand};
+use jiff::civil::Time;
 
 /// Top-level CLI arguments for `ztl`.
 #[derive(Debug, Parser)]
@@ -13,7 +13,7 @@ use clap::{Parser, Subcommand};
 pub struct Cli {
     /// Start at this UTC time today, as `HH` or `HH:MM` (defaults to now).
     #[arg(short = 't', long, value_parser = parse_hhmm)]
-    pub time: Option<NaiveTime>,
+    pub time: Option<Time>,
 
     /// Number of hours to display, centred on the current time (defaults to the whole day at home).
     #[arg(short = 'n', long)]
@@ -66,10 +66,10 @@ pub enum Command {
     List,
 }
 
-// Parse a time string in `HH` or `HH:MM` format into a `NaiveTime`.
-fn parse_hhmm(input: &str) -> Result<NaiveTime, String> {
-    NaiveTime::parse_from_str(input, "%H:%M")
-        .or_else(|_| NaiveTime::parse_from_str(&format!("{input}:00"), "%H:%M"))
+// Parse a time string in `HH` or `HH:MM` format into a [`Time`].
+fn parse_hhmm(input: &str) -> Result<Time, String> {
+    Time::strptime("%H:%M", input)
+        .or_else(|_| Time::strptime("%H", input))
         .map_err(|_| format!("{input} is not valid time HH[:MM]"))
 }
 

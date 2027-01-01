@@ -25,6 +25,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Places are shown by city (`New York`) instead of by zone name. `--plain` output is unchanged.
 - UTC is now an ordinary place that you can move or remove.
 
+### Fixed
+
+- Times were an hour out in places that changed their clock rules in 2026, including Vancouver, Edmonton, Winnipeg, Havana and Casablanca. Time zone data is now from release 2026f.
+- `GMT0` was listed as a timezone but could not be used.
+
 ## [0.4.2] - 2027-01-01
 
 ### Changed

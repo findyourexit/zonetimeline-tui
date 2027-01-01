@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::NaiveTime;
 use clap::Parser;
+use jiff::civil::time;
 use tempfile::tempdir;
 use zonetimeline_tui::cli::Cli;
 use zonetimeline_tui::config::{
@@ -138,7 +138,7 @@ fn version_1_converts_without_losing_places_order_or_hours() {
     assert_eq!(session.default_days.to_string(), "Mon-Fri");
     assert_eq!(session.shoulder_hours, 2);
     assert_eq!(session.nhours, None, "the old default becomes the new one");
-    assert_eq!(session.anchor_time, NaiveTime::from_hms_opt(7, 30, 0));
+    assert_eq!(session.anchor_time, Some(time(7, 30, 0, 0)));
     assert_eq!(session.width, Some(120));
     assert_eq!(session.sort_mode, SortMode::Manual);
     assert_eq!(session.default_view, ViewMode::Map);
@@ -277,7 +277,7 @@ fn command_line_values_win_over_the_file() {
         &file,
     );
     assert_eq!(session.nhours, Some(48));
-    assert_eq!(session.anchor_time, NaiveTime::from_hms_opt(9, 0, 0));
+    assert_eq!(session.anchor_time, Some(time(9, 0, 0, 0)));
     assert_eq!(session.width, Some(60));
     assert_eq!(session.shoulder_hours, 3);
     assert!(merge(&["--plain"], &file).plain);

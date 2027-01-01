@@ -1,6 +1,7 @@
 mod support;
 
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use jiff::civil::{Weekday, time};
+use jiff::{SignedDuration, Timestamp};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use tempfile::tempdir;
@@ -645,7 +646,7 @@ fn sort_indicator_shows_current_sort_mode() {
 fn working_windows_panel_shows_tier_labels() {
     let mut seed = support::fixture_session();
     seed.nhours = Some(24);
-    seed.anchor_time = Some(chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap());
+    seed.anchor_time = Some(time(12, 0, 0, 0));
     seed.shoulder_hours = 1;
 
     let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
@@ -671,7 +672,7 @@ fn working_windows_panel_shows_tier_labels() {
 fn working_windows_shows_times_for_selected_zone() {
     let mut seed = support::fixture_session();
     seed.nhours = Some(24);
-    seed.anchor_time = Some(chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap());
+    seed.anchor_time = Some(time(12, 0, 0, 0));
 
     let model = ComparisonModel::build(seed, support::fixed_now()).unwrap();
     let mut state = AppState::new(model, support::fixed_now());
@@ -1514,7 +1515,7 @@ fn fixture_state() -> AppState {
     support::state_at(support::fixture_session(), support::fixed_now())
 }
 
-fn utc(text: &str) -> DateTime<Utc> {
+fn utc(text: &str) -> Timestamp {
     text.parse().unwrap()
 }
 
@@ -1540,7 +1541,7 @@ fn live_clock_is_followed_until_the_user_moves() {
     let mut state = fixture_state();
     assert_eq!(state.instant(), now);
 
-    let later = now + ChronoDuration::minutes(31);
+    let later = now + SignedDuration::from_mins(31);
     state.refresh_now(later).unwrap();
     assert_eq!(state.instant(), later);
     assert_eq!(state.model.instant, later);
@@ -1548,21 +1549,21 @@ fn live_clock_is_followed_until_the_user_moves() {
     state.step(1);
     let placed = state.instant();
     state
-        .refresh_now(later + ChronoDuration::hours(30))
+        .refresh_now(later + SignedDuration::from_hours(30))
         .unwrap();
     assert_eq!(state.instant(), placed);
 
     state.jump_to_now();
-    assert_eq!(state.instant(), later + ChronoDuration::hours(30));
+    assert_eq!(state.instant(), later + SignedDuration::from_hours(30));
     state
-        .refresh_now(later + ChronoDuration::hours(31))
+        .refresh_now(later + SignedDuration::from_hours(31))
         .unwrap();
-    assert_eq!(state.instant(), later + ChronoDuration::hours(31));
+    assert_eq!(state.instant(), later + SignedDuration::from_hours(31));
 }
 
 #[test]
 fn steps_land_on_whole_quarter_hours() {
-    let now = support::fixed_now() + ChronoDuration::seconds(8 * 60 + 20); // 12:38:20
+    let now = support::fixed_now() + SignedDuration::from_secs(8 * 60 + 20); // 12:38:20
     let mut state = support::state_at(support::fixture_session(), now);
     state.step(1);
     assert_eq!(state.instant(), utc("2026-04-01T12:45:00Z"));
@@ -1614,11 +1615,11 @@ fn a_day_keeps_the_time_at_home_across_a_clock_change() {
 #[test]
 fn an_explicit_start_time_stays_put() {
     let mut session = support::fixture_session();
-    session.anchor_time = chrono::NaiveTime::from_hms_opt(14, 30, 0);
+    session.anchor_time = Some(time(14, 30, 0, 0));
     let mut state = support::state_at(session, support::fixed_now());
     assert_eq!(state.instant(), utc("2026-04-01T14:30:00Z"));
     state
-        .refresh_now(support::fixed_now() + ChronoDuration::days(1))
+        .refresh_now(support::fixed_now() + SignedDuration::from_hours(24))
         .unwrap();
     assert_eq!(state.instant(), utc("2026-04-01T14:30:00Z"));
 }
@@ -1742,7 +1743,7 @@ fn hours_and_days_are_stored_only_when_they_differ_from_the_defaults() {
 
     state.open_edit_window();
     state.edit_window_down();
-    state.edit_window_toggle_day(chrono::Weekday::Sat);
+    state.edit_window_toggle_day(Weekday::Saturday);
     assert!(rendered(&state).contains("6Sat"));
     state.submit_modal().unwrap();
     let place = &state.selected_place().unwrap().place;
@@ -1758,7 +1759,7 @@ fn hours_and_days_are_stored_only_when_they_differ_from_the_defaults() {
             ..
         }) => {
             assert_eq!(start_selected, 19);
-            assert!(days.contains(chrono::Weekday::Sat));
+            assert!(days.contains(Weekday::Saturday));
         }
         ref other => panic!("expected EditWindow, got {other:?}"),
     }
@@ -1853,4 +1854,26 @@ fn an_unreadable_config_is_never_overwritten() {
         std::fs::read_to_string(&path).unwrap(),
         "[[places]\nzone = "
     );
+}
+
+#[test]
+fn dates_too_far_away_are_refused_without_moving() {
+    let mut state = fixture_state();
+    let go = |state: &mut AppState, text: &str| {
+        state.open_goto();
+        text.chars().for_each(|ch| state.push_modal_char(ch));
+        state.submit_modal().unwrap();
+        state.cancel_modal();
+    };
+    for far in ["9999-12-30", "-99999999h", "+70000000h", "0000-06-01"] {
+        go(&mut state, far);
+        assert_eq!(state.instant(), support::fixed_now(), "{far}");
+    }
+    for near in ["8999-12-31", "0001-01-02"] {
+        go(&mut state, near);
+        assert_ne!(state.instant(), support::fixed_now(), "{near}");
+        state.shift_day(true);
+        rendered(&state);
+        state.jump_to_now();
+    }
 }

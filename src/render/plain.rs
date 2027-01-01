@@ -3,7 +3,7 @@
 //! Produces a fixed-width, human-readable table showing the current time
 //! in each configured timezone followed by an hour-by-hour timeline grid.
 
-use chrono::Duration;
+use jiff::SignedDuration;
 
 use crate::config::DEFAULT_NHOURS;
 use crate::core::model::{ComparisonModel, ResolvedZone, top_of_hour};
@@ -46,7 +46,7 @@ pub fn render_plain(model: &ComparisonModel, width: u16, display_order: &[usize]
         model.instant
     };
     let hours: Vec<_> = (0..nhours)
-        .map(|index| centre + Duration::hours(index - nhours / 2))
+        .map(|index| centre + SignedDuration::from_hours(index - nhours / 2))
         .collect();
     let slot_count = hours.len().max(1);
     let offset_width: usize = 8;
@@ -62,7 +62,7 @@ pub fn render_plain(model: &ComparisonModel, width: u16, display_order: &[usize]
     lines.push(format!(
         "{label:<header_width$}{timestamp}",
         label = format!("{utc_label}:"),
-        timestamp = utc_local.format("%Y-%m-%d %H:%M:%S"),
+        timestamp = utc_local.strftime("%Y-%m-%d %H:%M:%S"),
     ));
 
     // User zones in display order
@@ -71,7 +71,7 @@ pub fn render_plain(model: &ComparisonModel, width: u16, display_order: &[usize]
         lines.push(format!(
             "{label:<header_width$}{timestamp}",
             label = format!("{label}:"),
-            timestamp = local_time.format("%Y-%m-%d %H:%M:%S"),
+            timestamp = local_time.strftime("%Y-%m-%d %H:%M:%S"),
         ));
     }
 
@@ -87,7 +87,7 @@ pub fn render_plain(model: &ComparisonModel, width: u16, display_order: &[usize]
         );
         for (index, slot) in hours.iter().enumerate() {
             let local_time = utc_handle.local_time(*slot);
-            let hour = local_time.format("%H").to_string();
+            let hour = local_time.strftime("%H").to_string();
             if index + 1 == hours.len() {
                 row.push_str(&hour);
             } else {
@@ -108,7 +108,7 @@ pub fn render_plain(model: &ComparisonModel, width: u16, display_order: &[usize]
         );
         for (index, slot) in hours.iter().enumerate() {
             let local_time = handle.local_time(*slot);
-            let hour = local_time.format("%H").to_string();
+            let hour = local_time.strftime("%H").to_string();
             if index + 1 == hours.len() {
                 row.push_str(&hour);
             } else {

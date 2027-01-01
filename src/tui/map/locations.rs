@@ -6,7 +6,7 @@
 //! the longitude matching their current UTC offset (15° per hour) and tagged
 //! [`Placement::Offset`] so the renderer can mark them distinctly.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::core::timezones::ZoneHandle;
 use crate::tui::map::projection::wrap_lon;
@@ -31,17 +31,16 @@ pub struct ZoneLocation {
 
 /// Resolve a zone handle to a map position at `now_utc` (needed for the offset
 /// fallback, whose longitude follows the zone's DST-aware offset).
-pub fn locate(handle: &ZoneHandle, now_utc: DateTime<Utc>) -> ZoneLocation {
-    if let ZoneHandle::Named(tz) = handle {
-        let name = tz.name();
-        if let Ok(idx) = ZONE_COORDS.binary_search_by(|(candidate, _, _)| (*candidate).cmp(name)) {
-            let (_, lat, lon) = ZONE_COORDS[idx];
-            return ZoneLocation {
-                lat: lat as f64,
-                lon: lon as f64,
-                placement: Placement::Geographic,
-            };
-        }
+pub fn locate(handle: &ZoneHandle, now_utc: Timestamp) -> ZoneLocation {
+    if let Some(name) = handle.name()
+        && let Ok(idx) = ZONE_COORDS.binary_search_by(|(candidate, _, _)| (*candidate).cmp(name))
+    {
+        let (_, lat, lon) = ZONE_COORDS[idx];
+        return ZoneLocation {
+            lat: lat as f64,
+            lon: lon as f64,
+            placement: Placement::Geographic,
+        };
     }
 
     // Fixed offset, or a named zone absent from the table: place on the equator
@@ -58,10 +57,9 @@ pub fn locate(handle: &ZoneHandle, now_utc: DateTime<Utc>) -> ZoneLocation {
 mod tests {
     use super::*;
     use crate::core::timezones::parse_zone;
-    use chrono::TimeZone;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 7, 28, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-07-28T12:00:00Z".parse().unwrap()
     }
 
     #[test]
@@ -116,8 +114,8 @@ mod tests {
         ];
         let unplaced: Vec<&str> = crate::core::timezones::all_timezones()
             .iter()
-            .filter(|tz| locate(&ZoneHandle::Named(**tz), now()).placement == Placement::Offset)
-            .map(|tz| tz.name())
+            .map(String::as_str)
+            .filter(|name| locate(&parse_zone(name).unwrap(), now()).placement == Placement::Offset)
             .filter(|name| !name.starts_with("Etc/") && !standards.contains(name))
             .collect();
         assert!(unplaced.is_empty(), "no coordinate for {unplaced:?}");
