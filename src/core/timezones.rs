@@ -24,6 +24,10 @@ pub enum ZoneHandle {
 pub enum TimezoneError {
     #[error("unknown timezone: {0}")]
     Unknown(String),
+    #[error("unknown place or timezone: {0}")]
+    UnknownPlace(String),
+    #[error("unknown place or timezone: {input}. Did you mean {suggestion}?")]
+    SimilarPlace { input: String, suggestion: String },
 }
 
 impl ZoneHandle {

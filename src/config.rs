@@ -366,7 +366,7 @@ impl Store {
                         config_edit::apply_changes(&text, &self.file, &file)?
                     }
                 }
-                Err(error) if error.kind() == ErrorKind::NotFound => toml::to_string_pretty(&file)?,
+                Err(error) if error.kind() == ErrorKind::NotFound => toml::to_string(&file)?,
                 Err(error) => {
                     return Err(error).with_context(|| {
                         format!("failed to read config file {}", self.path.display())
@@ -388,10 +388,7 @@ pub fn reset_config(source: &ConfigSource) -> Result<Option<PathBuf>> {
         .exists()
         .then(|| back_up(&source.save_path))
         .transpose()?;
-    write_config(
-        &source.save_path,
-        &toml::to_string_pretty(&FileConfig::default())?,
-    )?;
+    write_config(&source.save_path, &toml::to_string(&FileConfig::default())?)?;
     Ok(backup)
 }
 
@@ -453,20 +450,26 @@ fn default_places() -> Vec<Place> {
 
 /// Merge file-based config with CLI overrides to produce a [`SessionConfig`].
 ///
-/// `--zones` replaces the saved places for this session and `--zone` adds to
-/// them; file values fill in whatever the CLI didn't specify.
-pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> SessionConfig {
-    let mut places = if !cli.zones.is_empty() {
-        cli.zones.iter().map(Place::new).collect()
+/// `--zones` replaces the saved places for this session (and places given as
+/// plain arguments) and `--zone` adds to them; file values fill in whatever the CLI didn't specify.
+pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
+    let parse = |inputs: &[String]| -> Result<Vec<Place>> {
+        Ok(inputs
+            .iter()
+            .map(|input| Place::parse(input))
+            .collect::<Result<_, _>>()?)
+    };
+    let mut places = if !(cli.zones.is_empty() && cli.places.is_empty()) {
+        [parse(&cli.places)?, parse(&cli.zones)?].concat()
     } else if file.places.is_empty() {
         default_places()
     } else {
         file.places.clone()
     };
-    places.extend(cli.zone.iter().map(Place::new));
+    places.extend(parse(&cli.zone)?);
 
     let general = &file.general;
-    SessionConfig {
+    Ok(SessionConfig {
         places,
         home: file.home.clone(),
         nhours: cli.nhours.or(general.nhours),
@@ -486,5 +489,5 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> SessionConfig {
         } else {
             general.default_view.unwrap_or_default()
         },
-    }
+    })
 }

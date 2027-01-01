@@ -72,8 +72,8 @@ ztl
 # Plain text output
 ztl --plain --zones Europe/London,America/New_York --time 07:30 --nhours 12
 
-# Look at a few zones without touching your saved list
-ztl --zones Asia/Tokyo,Europe/Paris
+# Look at a few places without touching your saved list
+ztl Tokyo "San Francisco" "Mum=Naples"
 
 # List supported timezone names
 ztl list
@@ -84,11 +84,13 @@ ztl list
 | Flag / subcommand | Behaviour                               |
 |-------------------|-----------------------------------------|
 | *(none)*          | Launch the interactive TUI              |
+| `PLACE...`        | Show only these places for this session |
 | `--map`           | Launch the TUI on the world map view    |
 | `--plain`         | Render a text timeline and exit         |
 | `--reset`         | Restore the default places and settings |
 | `list`            | Print supported timezone names and exit |
 
+- A place is a city (`Naples`, `"Portland, Maine"`), a timezone (`Europe/London`) or an offset (`UTC+5:30`). Put a name of your own in front with `=`. `--zones` and `--zone` accept the same.
 - `--time` is interpreted in UTC and accepts both `HH` and `HH:MM`.
 - An explicit time is applied to the current UTC date. The TUI opens there, and <kbd>n</kbd> returns to now.
 - `--nhours` shows that many hours centred on the time you are looking at. Without it, the TUI shows the whole day at home and `--plain` shows 24 hours.
@@ -133,6 +135,12 @@ Press <kbd>m</kbd> to swap the timeline for a **world map** — every configured
 > [!NOTE]
 > The coastlines (provided by [Natural Earth](https://www.naturalearthdata.com/) – `ne_110m_coastline`) and per-zone coordinates (from the [IANA time zone database](https://www.iana.org/time-zones) – `zone1970.tab`, `zone.tab` and `backward`) are both vendored into `src/tui/map/` as generated tables so the build stays offline. Regenerate them from pinned upstream revisions with `cargo xtask gen-map-data`. CI re-runs the generator and fails on any drift.
 
+### Adding a Place
+
+Press <kbd>a</kbd> and type a city, country, state or time zone. About 12,000 cities are built in, so search works offline. Accents don't matter (`sao paulo`), other names work (`napoli`, `bombay`, `nyc`), and extra words narrow it down (`portland maine`). Type `Mum=naples` to use a name of your own.
+
+The list covers cities of 50,000 people or more, plus capitals. For anywhere smaller, pick a larger city nearby.
+
 ## TUI Controls
 
 <p align="center">
@@ -149,7 +157,7 @@ Press <kbd>m</kbd> to swap the timeline for a **world map** — every configured
 | <kbd>Up</kbd> / <kbd>Down</kbd>, <kbd>j</kbd> / <kbd>k</kbd>    | Select a place              |
 | <kbd>*</kbd>                                                    | Set or clear home           |
 | <kbd>m</kbd>                                                    | Toggle world map view       |
-| <kbd>a</kbd>                                                    | Add zone                    |
+| <kbd>a</kbd>                                                    | Add a city or time zone     |
 | <kbd>x</kbd>                                                    | Remove zone                 |
 | <kbd>J</kbd> / <kbd>K</kbd>                                     | Reorder (Manual sort)       |
 | <kbd>e</kbd>                                                    | Edit working hours and days |
@@ -172,14 +180,14 @@ Config discovery is asymmetric by design:
 - Writes always target the new config unless `--config PATH` is specified.
 - `--config PATH` acts as both the load override and the save target.
 - Changes to your places, home and sort order are saved as you make them. Your comments and layout in the file are kept.
-- Places given with `--zones` or `--zone` are for that session. Press <kbd>s</kbd> to keep them.
+- Places given on the command line are for that session. Press <kbd>s</kbd> to keep them.
 - If the file has an error, the TUI opens with the defaults and never overwrites it.
 - `--reset` restores the defaults and keeps the old file as `config.toml.bak`.
 
 If no places are provided via CLI or config, a default set is used: `UTC`, `local`, `America/New_York`, `Europe/London`.
 
-- `--zones` shows only the zones you list.
-- `--zone` adds to your saved places, or to `--zones` if you give both.
+- `ztl PLACE...` and `--zones` show only the places you list.
+- `--zone` adds to your saved places, or to that list if you give both.
 
 The TUI opens on the timeline by default. Set `default_view = "map"` in the `[general]` section — or pass `--map` — to open on the world map instead. Pressing <kbd>s</kbd> saves whichever view you are in as the default.
 
@@ -204,6 +212,7 @@ zone = "Europe/London"
 [[places]]
 name = "San Francisco"
 zone = "America/Los_Angeles"
+location = [37.77, -122.42]
 
 [[places]]
 zone = "Asia/Dubai"
@@ -211,7 +220,7 @@ hours = "08:00-16:00"
 days = "Sun-Thu"
 ```
 
-- **Places** need a `zone`: an IANA name, `local`, `UTC`, or an offset such as `UTC+5:30`. `name` is optional, and lets two places share a zone. Unset `hours` and `days` follow the `[overlap]` defaults.
+- **Places** need a `zone`: an IANA name, `local`, `UTC`, or an offset such as `UTC+5:30`. `name` is optional, and lets two places share a zone. `location` is an optional `[latitude, longitude]` for the map; adding a city fills it in. Unset `hours` and `days` follow the `[overlap]` defaults.
 - **Hours** are `HH:MM-HH:MM` in local time and may cross midnight. An overnight shift belongs to the day it starts, so `22:00-06:00` on `Mon-Fri` runs into Saturday morning.
 - **Days** are a range (`Mon-Fri`, `Sun-Thu`), a list (`Mon,Wed`), `daily` or `none`.
 - Other `[general]` fields are `nhours`, `anchor_time` (`HH:MM` in UTC), `width` (plain-text output only) and `plain`. `sort_mode` is one of `utc_offset_asc`, `utc_offset_desc`, `label_asc`, `label_desc` or `manual`.
@@ -253,6 +262,8 @@ No existing CLI tool quite fit the bill. The closest was the original [`zonetime
 ## Acknowledgments
 
 This project was inspired by [zonetimeline](https://github.com/jvrsantacruz/zonetimeline) by [Javier Santacruz](https://github.com/jvrsantacruz). Thank you for the original idea and implementation.
+
+City names, locations and populations come from [GeoNames](https://www.geonames.org/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The bundled list, `src/core/cities.txt`, is filtered and simplified from the original. Refresh it with `cargo xtask gen-cities`.
 
 The map feature bundles two public-domain datasets:
 

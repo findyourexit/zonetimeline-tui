@@ -44,7 +44,7 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
 
-    let session_only = !(cli.zones.is_empty() && cli.zone.is_empty());
+    let session_only = !(cli.places.is_empty() && cli.zones.is_empty() && cli.zone.is_empty());
     let (file, store, load_error) = match load_file_config(&source) {
         Ok(file) => {
             let store = Store::new(source, file.clone(), session_only);
@@ -63,7 +63,7 @@ pub fn run() -> Result<()> {
     };
 
     let now = Timestamp::now();
-    let session = merge_with_cli(&cli, &file);
+    let session = merge_with_cli(&cli, &file)?;
     let instant = session.pinned_start(now).unwrap_or(now);
     let model = ComparisonModel::build(session, instant)?;
 

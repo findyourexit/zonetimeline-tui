@@ -51,7 +51,7 @@ fn load(text: &str) -> anyhow::Result<FileConfig> {
 
 fn merge(args: &[&str], file: &FileConfig) -> SessionConfig {
     let args = std::iter::once("ztl").chain(args.iter().copied());
-    merge_with_cli(&Cli::parse_from(args), file)
+    merge_with_cli(&Cli::parse_from(args), file).unwrap()
 }
 
 fn zones(session: &SessionConfig) -> Vec<&str> {
@@ -308,6 +308,32 @@ fn zones_replaces_the_saved_list_and_zone_adds_to_it() {
         zones(&merge(&["--zones", "UTC", "--zone", "Asia/Dubai"], &file)),
         ["UTC", "Asia/Dubai"]
     );
+}
+
+#[test]
+fn places_can_be_given_by_name_on_the_command_line() {
+    let file = load("version = 2\n[[places]]\nzone = \"Asia/Dubai\"\n").unwrap();
+    let labels = |args: &[&str]| -> Vec<String> {
+        merge(args, &file).places.iter().map(Place::label).collect()
+    };
+    assert_eq!(labels(&["Naples", "Mum=Europe/London"]), ["Naples", "Mum"]);
+    assert_eq!(
+        labels(&["Naples", "--zones", "Boston,UTC"]),
+        ["Naples", "Boston", "UTC"]
+    );
+    assert_eq!(
+        labels(&["--zone", "Portland, Maine"]),
+        ["Dubai", "Portland"]
+    );
+}
+
+#[test]
+fn a_city_keeps_its_location_through_a_save() {
+    let text = saved(COMMENTED, |file| {
+        file.places.push(Place::parse("San Francisco").unwrap());
+    });
+    assert!(text.contains("location = [37.77, -122.42]\n"), "{text}");
+    assert!(load("version = 2\n[[places]]\nzone = \"UTC\"\nlocation = [91, 0]\n").is_err());
 }
 
 #[test]

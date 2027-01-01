@@ -15,11 +15,10 @@ use crate::core::goto::parse_goto;
 use crate::core::model::{
     ComparisonModel, ResolvedZone, SessionConfig, SortMode, ViewMode, compute_display_order,
 };
-use crate::core::place::Place;
+use crate::core::place::{Place, split_name};
+use crate::core::timezones::{ZoneHandle, parse_zone};
 use crate::core::windows::{Weekdays, WorkWindow};
-use crate::tui::forms::{
-    Modal, Pane, TIME_SLOTS, build_picker_entries, refilter, time_slot_index_for_time,
-};
+use crate::tui::forms::{Modal, Pane, TIME_SLOTS, matches, time_slot_index_for_time};
 
 /// Shown when a move is attempted while the list is sorted automatically.
 const MOVE_NEEDS_MANUAL_SORT: &str = "Places only move in Manual sort (press o to change)";
@@ -213,12 +212,9 @@ impl AppState {
     pub fn open_add_zone(&mut self) {
         self.status = None;
         self.show_help = false;
-        let entries = build_picker_entries(self.now_utc);
-        let filtered = refilter(&entries, "");
         self.modal = Some(Modal::AddZone {
             input: String::new(),
-            entries,
-            filtered,
+            results: matches(""),
             selected: 0,
             scroll_offset: 0,
         });
@@ -244,10 +240,10 @@ impl AppState {
     /// Move the selection cursor down in the zone picker list.
     pub fn picker_down(&mut self) {
         if let Some(Modal::AddZone {
-            filtered, selected, ..
+            results, selected, ..
         }) = &mut self.modal
         {
-            let last = filtered.len().saturating_sub(1);
+            let last = results.len().saturating_sub(1);
             *selected = (*selected + 1).min(last);
         }
     }
@@ -335,13 +331,12 @@ impl AppState {
         match &mut self.modal {
             Some(Modal::AddZone {
                 input,
-                entries,
-                filtered,
+                results,
                 selected,
                 scroll_offset,
             }) => {
                 edit(input);
-                *filtered = refilter(entries, input);
+                *results = matches(input);
                 *selected = 0;
                 *scroll_offset = 0;
             }
@@ -365,15 +360,25 @@ impl AppState {
         let result = match &mut modal {
             Modal::AddZone {
                 input,
-                entries,
-                filtered,
+                results,
                 selected,
                 ..
             } => {
-                let zone = filtered
-                    .get(*selected)
-                    .map_or(input.as_str(), |&index| &entries[index].name);
-                self.add_zone(zone.to_string())
+                let (name, target) = split_name(input);
+                match results.get(*selected) {
+                    // An offset such as UTC-5 is a zone in its own right.
+                    Some(candidate) if !matches!(parse_zone(target), Ok(ZoneHandle::Fixed(_))) => {
+                        let mut place = candidate.place();
+                        if let Some(name) = name {
+                            place.name = Some(name.to_string());
+                        }
+                        self.add_place(place)
+                    }
+                    _ => match Place::parse(input) {
+                        Ok(place) => self.add_place(place),
+                        Err(error) => Err(error.into()),
+                    },
+                }
             }
             Modal::EditWindow {
                 zone_index,
@@ -409,12 +414,8 @@ impl AppState {
         result
     }
 
-    /// Add a zone below the selected row and select it.
-    pub fn add_zone(&mut self, zone: String) -> Result<()> {
-        let place = Place::new(zone);
-        if place.zone.is_empty() {
-            bail!("zone cannot be empty");
-        }
+    /// Add a place below the selected row and select it.
+    pub fn add_place(&mut self, place: Place) -> Result<()> {
         let identity = place.identity()?;
         if self
             .session

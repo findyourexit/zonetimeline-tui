@@ -41,7 +41,7 @@ pub(crate) fn convert_version_1(text: &str, new: &FileConfig) -> Result<String> 
 }
 
 fn to_table(file: &FileConfig) -> Result<Table> {
-    let document: DocumentMut = toml::to_string_pretty(file)?.parse()?;
+    let document: DocumentMut = toml::to_string(file)?.parse()?;
     Ok(document.into_table())
 }
 

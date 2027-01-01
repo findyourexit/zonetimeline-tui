@@ -232,70 +232,71 @@ fn opening_a_modal_hides_help_and_keeps_modal_state_active() {
 }
 
 #[test]
-fn picker_opens_with_all_entries_and_empty_filter() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-
+fn picker_opens_with_every_place_and_an_empty_search() {
+    let mut state = fixture_state();
     state.open_add_zone();
-
     match &state.modal {
         Some(zonetimeline_tui::tui::forms::Modal::AddZone {
             input,
-            entries,
-            filtered,
+            results,
             selected,
             scroll_offset,
         }) => {
             assert!(input.is_empty());
-            assert!(
-                entries.len() > 500,
-                "should have ~593 entries, got {}",
-                entries.len()
-            );
-            assert_eq!(filtered.len(), entries.len(), "empty filter shows all");
-            assert_eq!(*selected, 0);
-            assert_eq!(*scroll_offset, 0);
+            assert!(results.len() > 10_000, "got {}", results.len());
+            assert_eq!((*selected, *scroll_offset), (0, 0));
         }
-        other => panic!("expected AddZone modal, got {:?}", other),
+        other => panic!("expected AddZone modal, got {other:?}"),
     }
 }
 
-#[test]
-fn picker_filter_narrows_results_with_substring_match() {
-    let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
-    let mut state = AppState::new(model, support::fixed_now());
-
+/// Type `text` into the add box and press Enter.
+fn add(state: &mut AppState, text: &str) -> anyhow::Result<()> {
     state.open_add_zone();
-    for ch in "tokyo".chars() {
+    for ch in text.chars() {
         state.push_modal_char(ch);
     }
+    state.submit_modal()
+}
 
-    match &state.modal {
-        Some(zonetimeline_tui::tui::forms::Modal::AddZone {
-            entries,
-            filtered,
-            selected,
-            ..
-        }) => {
-            assert!(
-                filtered.len() < entries.len(),
-                "filtering should reduce the list"
-            );
-            assert_eq!(*selected, 0, "selected resets to 0 after typing");
-            for &i in filtered {
-                assert!(
-                    entries[i].search_key.contains("tokyo"),
-                    "entry '{}' should contain 'tokyo'",
-                    entries[i].name
-                );
-            }
-            assert!(
-                filtered.iter().any(|&i| entries[i].name == "Asia/Tokyo"),
-                "Asia/Tokyo should be in the filtered results"
-            );
-        }
-        other => panic!("expected AddZone modal, got {:?}", other),
-    }
+#[test]
+fn a_city_is_added_by_name_with_its_own_place_on_the_map() {
+    let mut state = fixture_state();
+    add(&mut state, "san francisco").unwrap();
+    let place = &state.selected_place().unwrap().place;
+    assert_eq!(place.label(), "San Francisco");
+    assert_eq!(place.zone, "America/Los_Angeles");
+    assert!((place.location.unwrap().lat() - 37.77).abs() < 0.1);
+
+    // Another city in the same zone is a different place; the same one is not.
+    add(&mut state, "los angeles").unwrap();
+    assert!(add(&mut state, "San Francisco").is_err());
+}
+
+#[test]
+fn a_name_typed_before_equals_labels_the_place() {
+    let mut state = fixture_state();
+    add(&mut state, "Mum=naples").unwrap();
+    let place = &state.selected_place().unwrap().place;
+    assert_eq!(
+        (place.label().as_str(), place.zone.as_str()),
+        ("Mum", "Europe/Rome")
+    );
+
+    add(&mut state, "Ship = UTC-5").unwrap();
+    let place = &state.selected_place().unwrap().place;
+    assert_eq!(
+        (place.label().as_str(), place.zone.as_str()),
+        ("Ship", "UTC-5")
+    );
+}
+
+#[test]
+fn an_unknown_place_keeps_the_box_open() {
+    let mut state = fixture_state();
+    let error = add(&mut state, "qqqq").unwrap_err();
+    assert_eq!(error.to_string(), "unknown place or timezone: qqqq");
+    assert!(state.modal.is_some());
 }
 
 #[test]
@@ -309,7 +310,7 @@ fn picker_backspace_widens_results() {
     }
 
     let narrow_count = match &state.modal {
-        Some(zonetimeline_tui::tui::forms::Modal::AddZone { filtered, .. }) => filtered.len(),
+        Some(zonetimeline_tui::tui::forms::Modal::AddZone { results, .. }) => results.len(),
         _ => panic!("expected AddZone"),
     };
 
@@ -318,7 +319,7 @@ fn picker_backspace_widens_results() {
     state.pop_modal_char();
 
     let wider_count = match &state.modal {
-        Some(zonetimeline_tui::tui::forms::Modal::AddZone { filtered, .. }) => filtered.len(),
+        Some(zonetimeline_tui::tui::forms::Modal::AddZone { results, .. }) => results.len(),
         _ => panic!("expected AddZone"),
     };
 
@@ -452,7 +453,7 @@ fn picker_renders_without_panic_at_various_sizes() {
         render_to_buffer(&mut buffer, area, &state);
         let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
         assert!(
-            text.contains("Add Zone"),
+            text.contains("Add Place"),
             "should render picker at {tw}x{th}"
         );
     }
@@ -1474,22 +1475,6 @@ fn help_overlay_renders_at_80x24() {
 }
 
 #[test]
-fn picker_matches_city_names_typed_with_spaces() {
-    use zonetimeline_tui::tui::forms::{build_picker_entries, refilter};
-    let entries = build_picker_entries(support::fixed_now());
-    let names = |filter: &str| -> Vec<&str> {
-        refilter(&entries, filter)
-            .into_iter()
-            .filter(|&i| entries[i].name != "local") // depends on the host's zone
-            .map(|i| entries[i].name.as_str())
-            .collect()
-    };
-    for filter in ["new york", "New_York", "york new ", "America/New_York"] {
-        assert_eq!(names(filter), ["America/New_York"], "filter {filter:?}");
-    }
-}
-
-#[test]
 fn toggle_view_flips_between_timeline_and_map() {
     use zonetimeline_tui::core::model::ViewMode;
     let model = ComparisonModel::build(support::fixture_session(), support::fixed_now()).unwrap();
@@ -1667,7 +1652,7 @@ fn places_can_be_added_moved_and_removed() {
     }
     state.selected_zone = 0;
 
-    state.add_zone("Asia/Tokyo".to_string()).unwrap();
+    state.add_place(Place::new("Asia/Tokyo")).unwrap();
     assert_eq!(
         zones(&state),
         ["Europe/London", "Asia/Tokyo", "America/New_York"]
@@ -1711,17 +1696,17 @@ fn moving_a_place_outside_manual_sort_explains_why() {
 #[test]
 fn utc_is_an_ordinary_place() {
     let mut state = fixture_state();
-    state.add_zone("UTC".to_string()).unwrap();
+    state.add_place(Place::new("UTC")).unwrap();
     assert_eq!(state.selected_place().unwrap().label, "UTC");
-    assert!(state.add_zone("utc".to_string()).is_err());
+    assert!(state.add_place(Place::new("utc")).is_err());
     state.remove_selected().unwrap();
     assert!(!zones(&state).contains(&"UTC"));
 
     state.open_add_zone();
     match &state.modal {
-        Some(zonetimeline_tui::tui::forms::Modal::AddZone { entries, .. }) => {
-            assert_eq!(entries.iter().filter(|e| e.name == "UTC").count(), 1);
-            assert!(!entries.iter().any(|e| e.name == "Etc/UTC"));
+        Some(zonetimeline_tui::tui::forms::Modal::AddZone { results, .. }) => {
+            let named = |name| results.iter().filter(|r| r.place().zone == name).count();
+            assert_eq!((named("UTC"), named("Etc/UTC")), (1, 0));
         }
         other => panic!("expected AddZone modal, got {other:?}"),
     }
@@ -1808,7 +1793,7 @@ fn edits_are_saved_as_they_happen() {
     state.toggle_view();
     assert!(!path.exists(), "looking around saves nothing");
 
-    state.add_zone("Asia/Tokyo".to_string()).unwrap();
+    state.add_place(Place::new("Asia/Tokyo")).unwrap();
     assert_eq!(load(&path).places, state.session.places);
     state.toggle_home();
     assert_eq!(load(&path).home, state.session.home);
@@ -1826,7 +1811,7 @@ fn command_line_places_are_saved_only_on_request() {
     let path = dir.path().join("config.toml");
     let mut state = stored_state(&path, true);
 
-    state.add_zone("Asia/Tokyo".to_string()).unwrap();
+    state.add_place(Place::new("Asia/Tokyo")).unwrap();
     assert!(!path.exists());
     assert!(state.status.as_ref().unwrap().contains("press s"));
 
@@ -1847,7 +1832,7 @@ fn an_unreadable_config_is_never_overwritten() {
     let mut state = fixture_state();
     state.store = Some(Store::unreadable(ConfigSource::new(None, path.clone())));
 
-    state.add_zone("Asia/Tokyo".to_string()).unwrap();
+    state.add_place(Place::new("Asia/Tokyo")).unwrap();
     assert!(state.status.as_ref().unwrap().contains("Not saved"));
     assert!(state.save().is_err());
     assert_eq!(

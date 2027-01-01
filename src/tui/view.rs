@@ -19,12 +19,13 @@ use ratatui::widgets::{
     Widget, Wrap,
 };
 
+use crate::core::cities::Candidate;
 use crate::core::model::{MinuteClass, ResolvedZone, ViewMode};
 use crate::core::timezones::ZoneHandle;
 use crate::core::windows::{Availability, WEEK, Weekdays, day_name};
-use crate::tui::forms::Modal;
+use crate::tui::forms::{CandidateText, Modal, describe};
 use crate::tui::map::canvas::BrailleCanvas;
-use crate::tui::map::locations::{Placement, locate};
+use crate::tui::map::locations::{Placement, locate_place};
 use crate::tui::map::projection::{lat_to_norm, lon_to_norm, norm_to_lat, norm_to_lon};
 use crate::tui::map::solar::{self, SunPosition};
 use crate::tui::palette::{Capability, Palette, Role};
@@ -1000,16 +1001,15 @@ fn render_modal(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Pal
     match modal {
         Modal::AddZone {
             input,
-            entries,
-            filtered,
+            results,
             selected,
             scroll_offset,
         } => render_add_zone_picker(
             buffer,
             area,
             input,
-            entries,
-            filtered,
+            results,
+            state.now_utc,
             *selected,
             *scroll_offset,
             palette,
@@ -1318,8 +1318,8 @@ fn render_add_zone_picker(
     buffer: &mut Buffer,
     area: Rect,
     input: &str,
-    entries: &[crate::tui::forms::ZonePickerEntry],
-    filtered: &[usize],
+    results: &[Candidate],
+    now_utc: Timestamp,
     selected: usize,
     mut scroll_offset: usize,
     palette: &Palette,
@@ -1330,7 +1330,7 @@ fn render_add_zone_picker(
     let popup = centered_rect(area, 64, popup_height);
     Clear.render(popup, buffer);
 
-    let block = Block::bordered().title("Add Zone");
+    let block = Block::bordered().title("Add Place");
     let inner = block.inner(popup);
     block.render(popup, buffer);
 
@@ -1352,7 +1352,7 @@ fn render_add_zone_picker(
     // Filter input line
     let filter_area = Rect::new(inner.x, inner.y, inner.width, 1);
     let placeholder = if input.is_empty() {
-        "type to filter..."
+        "city, country or time zone"
     } else {
         ""
     };
@@ -1377,12 +1377,7 @@ fn render_add_zone_picker(
 
     // List area
     let list_area_y = inner.y + 2;
-    for (visual_row, list_index) in (scroll_offset..filtered.len())
-        .take(list_height)
-        .enumerate()
-    {
-        let entry_index = filtered[list_index];
-        let entry = &entries[entry_index];
+    for (visual_row, list_index) in (scroll_offset..results.len()).take(list_height).enumerate() {
         let is_selected = list_index == selected;
 
         let style = if is_selected {
@@ -1392,8 +1387,23 @@ fn render_add_zone_picker(
         };
 
         let prefix = if is_selected { "▸ " } else { "  " };
-        let text = format!("{prefix}{}", entry.display);
-        let truncated: String = text.chars().take(inner.width as usize).collect();
+        let CandidateText { name, detail, time } = describe(&results[list_index], now_utc);
+        // The time keeps its column; the name comes next, then where it is.
+        let width = inner.width as usize;
+        let text_width = width.saturating_sub(prefix.chars().count() + time.chars().count() + 1);
+        let name = fit_label(&name, text_width);
+        let detail_width = text_width.saturating_sub(name.chars().count() + 2);
+        let detail = if detail_width < 4 || detail.is_empty() {
+            String::new()
+        } else {
+            format!("  {}", fit_label(&detail, detail_width))
+        };
+        let gap = text_width.saturating_sub(name.chars().count() + detail.chars().count()) + 1;
+        let detail_style = if is_selected {
+            style
+        } else {
+            palette.style(Role::Muted)
+        };
 
         let row_area = Rect::new(inner.x, list_area_y + visual_row as u16, inner.width, 1);
 
@@ -1406,14 +1416,28 @@ fn render_add_zone_picker(
             }
         }
 
-        Paragraph::new(Span::styled(truncated, style)).render(row_area, buffer);
+        Paragraph::new(Line::from(vec![
+            Span::styled(format!("{prefix}{name}"), style),
+            Span::styled(detail, detail_style),
+            Span::styled(format!("{:gap$}{time}", ""), detail_style),
+        ]))
+        .render(row_area, buffer);
+    }
+
+    if results.is_empty() && list_height > 0 {
+        let row_area = Rect::new(inner.x, list_area_y, inner.width, 1);
+        Paragraph::new(Span::styled(
+            "  No match. Try a larger city nearby, or UTC+5:30.",
+            palette.style(Role::Muted),
+        ))
+        .render(row_area, buffer);
     }
 
     // Match count and hint line
     let hint_y = inner.y + 2 + list_height as u16;
     if hint_y < inner.y + inner.height {
         let hint_area = Rect::new(inner.x, hint_y, inner.width, 1);
-        let match_count = filtered.len();
+        let match_count = results.len();
         Paragraph::new(Line::from(vec![
             Span::styled(
                 format!("{match_count} matches  "),
@@ -1428,7 +1452,7 @@ fn render_add_zone_picker(
     }
 
     // Scrollbar (only when content overflows)
-    if filtered.len() > list_height {
+    if results.len() > list_height {
         let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
             .end_symbol(None);
@@ -1438,7 +1462,7 @@ fn render_add_zone_picker(
             1,
             list_height as u16,
         );
-        let mut scrollbar_state = ScrollbarState::new(filtered.len())
+        let mut scrollbar_state = ScrollbarState::new(results.len())
             .position(selected)
             .viewport_content_length(list_height);
         StatefulWidget::render(scrollbar, scrollbar_area, buffer, &mut scrollbar_state);
@@ -1763,7 +1787,7 @@ fn collect_markers(state: &AppState, cursor: Timestamp, sun: &SunPosition) -> Ve
 
     for (display_idx, &model_idx) in state.display_order.iter().enumerate() {
         let zone = &state.model.zones[model_idx];
-        let loc = locate(&zone.handle, now);
+        let loc = locate_place(zone, now);
         let role = marker_role(zone.availability(cursor, shoulder_minutes));
         markers.push(MapMarker {
             lat: loc.lat,
