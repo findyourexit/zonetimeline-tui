@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
 ### Added
 
 - **Stock exchanges.** <kbd>M</kbd> or `--exchanges` swaps your places for ten major exchanges and their trading hours, lunch breaks included. Public holidays are not.
