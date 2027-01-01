@@ -119,6 +119,7 @@ fn picker_opens_with_every_place_and_an_empty_search() {
             results,
             selected,
             scroll_offset,
+            ..
         }) => {
             assert!(input.is_empty());
             assert!(results.len() > 10_000, "got {}", results.len());

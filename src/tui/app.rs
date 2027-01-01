@@ -11,6 +11,7 @@ use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, Key
 use crossterm::execute;
 use jiff::Timestamp;
 
+use crate::online::{self, Client};
 use crate::tui::input::Input;
 use crate::tui::notify;
 use crate::tui::state::AppState;
@@ -31,6 +32,8 @@ pub fn run(mut state: AppState) -> Result<()> {
         execute!(stdout(), EnableMouseCapture)?;
     }
 
+    state.offline = online::blocked();
+    let client = Client::default();
     let mut input = Input::default();
     // The screen only changes on input and when a minute passes, or for the ambient
     // view a second.
@@ -48,6 +51,13 @@ pub fn run(mut state: AppState) -> Result<()> {
             if state.session.alert_desktop && !due.iter().all(|text| notify::desktop(text)) {
                 state.status = Some("Desktop notifications aren't available here".to_string());
             }
+        }
+        for reply in client.replies() {
+            state.receive(reply, now);
+            redraw = true;
+        }
+        for request in state.online_requests(now) {
+            client.send(request);
         }
         if redraw {
             terminal.draw(|frame| {

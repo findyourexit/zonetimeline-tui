@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, BorderType, Widget};
 
-use super::{fit, format_gap, width};
+use super::{fit, format_gap, weather_text, width};
 use crate::core::model::{BarColor, MinuteClass, ResolvedZone, reach_counts};
 use crate::core::timezones::format_utc_offset_short;
 use crate::core::windows::Availability;
@@ -15,6 +15,7 @@ use crate::tui::map::solar;
 use crate::tui::palette::{Capability, FADED, Palette, Role, mix, rgb};
 use crate::tui::ribbon;
 use crate::tui::state::AppState;
+use crate::tui::weather::spot;
 
 /// Rows of the framed table that are neither places nor the overlap row: the frame
 /// and the heading.
@@ -35,19 +36,34 @@ const OFF_LEVEL: f64 = 0.13;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Extra {
     Gap,
+    /// Only when it is turned on.
+    Weather,
     Abbreviation,
     Offset,
     Status,
 }
 
 impl Extra {
-    const BY_IMPORTANCE: [Self; 4] = [Self::Gap, Self::Abbreviation, Self::Offset, Self::Status];
+    const BY_IMPORTANCE: [Self; 5] = [
+        Self::Gap,
+        Self::Weather,
+        Self::Abbreviation,
+        Self::Offset,
+        Self::Status,
+    ];
     /// Left-to-right order on screen.
-    const ON_SCREEN: [Self; 4] = [Self::Abbreviation, Self::Offset, Self::Gap, Self::Status];
+    const ON_SCREEN: [Self; 5] = [
+        Self::Weather,
+        Self::Abbreviation,
+        Self::Offset,
+        Self::Gap,
+        Self::Status,
+    ];
 
     fn heading(self) -> &'static str {
         match self {
             Self::Gap => "vs home",
+            Self::Weather => "Weather",
             Self::Abbreviation => "Zone",
             Self::Offset => "Offset",
             Self::Status => "Status",
@@ -58,6 +74,7 @@ impl Extra {
     fn width(self) -> u16 {
         match self {
             Self::Gap => 8,
+            Self::Weather => 14,
             Self::Abbreviation => 6,
             Self::Offset | Self::Status => 10,
         }
@@ -100,7 +117,14 @@ impl Columns {
         let wanted_bar = (table_width * BAR_SHARE / 100).max(MIN_BAR);
         let mut kept = Vec::new();
         for extra in Extra::BY_IMPORTANCE {
+            if extra == Extra::Weather && state.shown_weather().is_none() {
+                continue;
+            }
             if used + extra.width() + wanted_bar > table_width {
+                // The weather is wide, and the details line has it too.
+                if extra == Extra::Weather {
+                    continue;
+                }
                 break;
             }
             used += extra.width();
@@ -217,7 +241,12 @@ fn draw_heading(
         buffer.set_string(line.x + MARKERS, line.y, "Place", style);
         buffer.set_string(line.x + columns.time, line.y, "Time", style);
         for (extra, x) in &columns.extras {
-            buffer.set_string(line.x + x, line.y, extra.heading(), style);
+            let heading = match extra {
+                // It does not move with the time being looked at.
+                Extra::Weather if state.pinned.is_some() => "Now",
+                extra => extra.heading(),
+            };
+            buffer.set_string(line.x + x, line.y, heading, style);
         }
     } else {
         // The hours are home time, so home names them.
@@ -321,6 +350,11 @@ fn draw_place(
                 Style::new(),
             ),
             Extra::Offset => (format_utc_offset_short(offset), Style::new()),
+            Extra::Weather => {
+                let (text, is_current) =
+                    weather_text(state, spot(&location), false).unwrap_or_default();
+                (text, if is_current { Style::new() } else { muted })
+            }
             Extra::Gap if state.is_home(zone) => ("home".to_string(), caution),
             Extra::Gap => match offset - home.utc_offset_seconds(instant) {
                 0 => ("same".to_string(), muted),

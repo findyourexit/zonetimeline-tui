@@ -140,6 +140,7 @@ fn render(
             let area = Rect::new(0, 0, width, height);
             let mut buffer = Buffer::empty(area);
             let mut state = AppState::new(model, now);
+            state.offline = Some("printing never goes online");
             state.show_keys = false;
             render_to_buffer_with_palette(&mut buffer, area, &state, &palette);
             ansi::screen(&buffer, styled)

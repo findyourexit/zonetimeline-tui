@@ -184,6 +184,12 @@ Press <kbd>V</kbd>, or start with `--ambient`, for a big clock to leave on a spa
 - `still`: stay where it is.
 - `follow`: keep the places where it is a certain time by the sun in the middle, so the map goes round once a day. That is noon until you press <kbd>g</kbd> and type another.
 
+### The Weather
+
+Press <kbd>W</kbd> for the weather in each place: in °C, then °F, then off again. It is off until you do, and your choice is saved. It shows in the table where there is room, in the details of the selected place, and beside the big clock.
+
+The weather is always that of now, even while you look at another time. See [Going Online](#going-online) for what this sends.
+
 ### The Mouse
 
 - **Click** a row, a dot or a label to select that place, the bars to go to that time, or the clock at the top right to return to now.
@@ -212,7 +218,21 @@ Press <kbd>T</kbd> to switch themes: `midnight`, `light`, `colorblind`, `nord`, 
 
 Press <kbd>a</kbd> and type a city, country, state or time zone. About 12,000 cities are built in, so search works offline. Accents don't matter (`sao paulo`), other names work (`napoli`, `bombay`, `nyc`), and extra words narrow it down (`portland maine`). Type `Mum=naples` to use a name of your own.
 
-The list covers cities of 50,000 people or more, plus capitals. For anywhere smaller, pick a larger city nearby.
+The list covers cities of 50,000 people or more, plus capitals. For anywhere smaller, press <kbd>Tab</kbd> to search online for what you have typed. Add a comma to say where it is: `hobart, oklahoma`.
+
+### Going Online
+
+`ztl` stays offline unless you turn on the weather or press <kbd>Tab</kbd> to search for a city. Both use [Open-Meteo](https://open-meteo.com/):
+
+- The weather sends the position of each place, to a tenth of a degree (about 10 km), at most every 15 minutes while `ztl` is open.
+- A search sends what you typed, without a name of your own in front.
+- Open-Meteo also sees your IP address. Its [terms](https://open-meteo.com/en/terms) allow free use for **non-commercial purposes only**.
+
+Set `ZTL_OFFLINE=1` to block both. `--line`, `--json` and the other output modes never go online.
+
+`ztl` makes requests with `curl`, which comes with macOS and Windows 10 or newer. To leave these features out of the program altogether, build it with `--no-default-features`.
+
+Weather data and search by [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with place names from [GeoNames](https://www.geonames.org/).
 
 ## TUI Controls
 
@@ -236,6 +256,7 @@ The list covers cities of 50,000 people or more, plus capitals. For anywhere sma
 | <kbd>A</kbd>                                                    | Alerts and timers           |
 | <kbd>M</kbd>                                                    | Stock exchanges, or places  |
 | <kbd>V</kbd>                                                    | Ambient view                |
+| <kbd>W</kbd>                                                    | Weather: °C, °F or off      |
 | <kbd>m</kbd>                                                    | Map and table, map, table   |
 | <kbd>-</kbd> / <kbd>+</kbd>                                     | Zoom the map out / in       |
 | <kbd>Ctrl</kbd> or <kbd>Alt</kbd> + arrows                      | Move a zoomed map           |
@@ -354,7 +375,7 @@ Config discovery is asymmetric by design:
 - Reads check the new config first, then fall back to the legacy path.
 - Writes always target the new config unless `--config PATH` is specified.
 - `--config PATH` acts as both the load override and the save target.
-- Changes to your places, home, sort order, default working hours, clock, theme, map labels, alerts, ambient map, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
+- Changes to your places, home, sort order, default working hours, clock, theme, map labels, alerts, ambient map, weather, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
 - Places given on the command line are for that session. Press <kbd>s</kbd> to keep them.
 - If the file has an error, the TUI opens with the defaults and never overwrites it.
 - `--reset` restores the defaults and keeps the old file as `config.toml.bak`.
@@ -385,6 +406,7 @@ mouse = true
 theme = "midnight"
 ambient_map = "drift"
 ambient_follow = "12:00"
+weather = "off"
 
 [overlap]
 default_window = "09:00-17:00"
@@ -418,6 +440,7 @@ days = "Sun-Thu"
 - **Colours**: `bar_color` is `city` or `status`, and `land_color` is `neutral` or `closest`. `theme` is one of those under [Themes](#themes).
 - **Display**: `clock` is `24h` or `12h` (`--plain` always uses 24 hours), `map_labels` is `time` or `zone`, and `night_shade` is a percentage from 0 to 100.
 - **Ambient view**: `ambient_map` is `drift`, `still` or `follow`, and `ambient_follow` is the time that `follow` keeps in the middle.
+- **Weather**: `weather` is `off`, `c` or `f`.
 - **Alerts** are written as you would type them. `bell` and `desktop` turn off those two ways of telling you.
 - Other `[general]` fields are `nhours`, `anchor_time` (`HH:MM` in UTC), `width` (plain-text output only) and `plain`. `sort_mode` is one of `utc_offset_asc`, `utc_offset_desc`, `label_asc`, `label_desc` or `manual`.
 

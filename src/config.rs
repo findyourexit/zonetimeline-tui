@@ -32,6 +32,7 @@ use crate::core::model::{
 };
 use crate::core::place::{COLORS, Place};
 use crate::core::timezones::parse_zone;
+use crate::core::weather::WeatherSetting;
 use crate::core::windows::{Weekdays, WorkHours, default_presets};
 
 /// Format version written to the config file.
@@ -171,6 +172,8 @@ pub struct GeneralConfig {
     pub ambient_map: Option<AmbientMap>,
     /// Time of day (`HH:MM`) that `follow` keeps in the middle of the map.
     pub ambient_follow: Option<String>,
+    /// The weather in each place, from the internet (`off`, `c` or `f`).
+    pub weather: Option<WeatherSetting>,
 }
 
 /// `[overlap]` section -- working hours for places without their own.
@@ -592,6 +595,7 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
             .as_deref()
             .and_then(|time| Time::strptime("%H:%M", time).ok())
             .unwrap_or(Time::constant(12, 0, 0, 0)),
+        weather: general.weather.unwrap_or_default(),
         alerts: file.alerts.list.clone(),
         alert_bell: file.alerts.bell,
         alert_desktop: file.alerts.desktop,

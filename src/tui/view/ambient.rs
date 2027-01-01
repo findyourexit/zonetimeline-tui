@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::{width, world};
+use super::{weather_text, width, world};
 use crate::core::model::{AmbientMap, ClockFormat};
 use crate::core::timezones::format_utc_offset_short;
 use crate::tui::ambient::{Ambient, Entry, entries};
@@ -191,6 +191,10 @@ fn headline(
         Span::styled(format!("  {date}"), muted),
         Span::styled(format!("  {zone}"), muted),
     ];
+    if let Some((weather, is_current)) = weather_text(state, entry.spot, true) {
+        let style = if is_current { Style::new() } else { muted };
+        spans.insert(2, Span::styled(format!("  {weather}"), style));
+    }
     while spans.len() > 2 && spans.iter().map(Span::width).sum::<usize>() > columns.into() {
         spans.pop();
     }

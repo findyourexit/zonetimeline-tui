@@ -23,3 +23,4 @@ pub mod ribbon;
 pub mod state;
 /// Rendering functions that paint the UI into a ratatui `Buffer`.
 pub mod view;
+pub mod weather;

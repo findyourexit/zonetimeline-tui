@@ -11,6 +11,7 @@
 //! - [`cli`] -- command-line argument parsing via clap
 //! - [`config`] -- configuration loading/saving (TOML) with legacy fallback
 //! - [`core`] -- domain model: timezone entries, work windows, minute-level bitmaps
+//! - [`online`] -- the weather and city search, which are off until asked for
 //! - [`render`] -- plain-text renderer for `--plain` mode
 //! - [`tui`] -- interactive terminal UI built on ratatui
 
@@ -23,6 +24,7 @@ pub mod config;
 mod config_edit;
 /// Domain model: timezone entries, work windows, and overlap bitmaps.
 pub mod core;
+pub mod online;
 /// Plain-text rendering for non-interactive (`--plain`) output.
 pub mod render;
 /// Interactive terminal UI built on ratatui.

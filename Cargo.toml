@@ -37,6 +37,11 @@ resolver = "2"
 name = "ztl"
 path = "src/main.rs"
 
+[features]
+default = ["online"]
+# The weather and city search. Without it, ztl has no code to reach the network.
+online = []
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
