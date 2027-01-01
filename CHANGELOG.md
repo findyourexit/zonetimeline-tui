@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.0] - 2027-01-01
+
 ### Added
 
 - **A framed panel under the table.** The selected place's details (work, sun, distance from home, clock changes, weather and time zone) sit on the left, and the best times to meet sit on the right, with `◆` marking the one that holds the selected time.
