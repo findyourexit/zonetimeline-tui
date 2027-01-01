@@ -5,8 +5,10 @@
 //! functions that search for places and describe the results.
 
 use jiff::Timestamp;
+use jiff::civil::Time;
 
 use crate::core::cities::{Candidate, fold, search};
+use crate::core::model::ClockFormat;
 use crate::core::place::split_name;
 use crate::core::timezones::parse_zone;
 use crate::core::windows::Weekdays;
@@ -38,10 +40,10 @@ pub fn time_slot_index_for_time(hour: u8, minute: u8) -> usize {
     idx.min(TIME_SLOTS.len() - 1)
 }
 
-/// Format a TIME_SLOTS entry as "HH:MM".
-pub fn format_time_slot(index: usize) -> String {
+/// Write a TIME_SLOTS entry as a time of day.
+pub fn format_time_slot(index: usize, clock: ClockFormat) -> String {
     let (h, m) = TIME_SLOTS[index.min(TIME_SLOTS.len() - 1)];
-    format!("{:02}:{:02}", h, m)
+    clock.time(Time::constant(h as i8, m as i8, 0, 0))
 }
 
 /// Active modal dialog state.
@@ -85,7 +87,7 @@ pub struct CandidateText {
 }
 
 /// Describe a search result for the add box.
-pub fn describe(candidate: &Candidate, now_utc: Timestamp) -> CandidateText {
+pub fn describe(candidate: &Candidate, now_utc: Timestamp, clock: ClockFormat) -> CandidateText {
     let place = candidate.place();
     let (name, detail) = match candidate {
         Candidate::Local => (place.label(), String::new()),
@@ -101,9 +103,10 @@ pub fn describe(candidate: &Candidate, now_utc: Timestamp) -> CandidateText {
     let time = parse_zone(&place.zone).map_or_else(
         |_| String::new(),
         |handle| {
-            let local = handle.local_time(now_utc);
+            let time = clock.time(handle.local_time(now_utc).time());
+            let time_width = usize::from(clock.time_width());
             let offset = format_offset(handle.utc_offset_seconds(now_utc));
-            format!("{}  {offset:<9}", local.strftime("%H:%M"))
+            format!("{time:>time_width$}  {offset:<9}")
         },
     );
     CandidateText { name, detail, time }

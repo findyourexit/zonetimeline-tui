@@ -12,13 +12,13 @@ use crate::core::timezones::format_utc_offset_short;
 use crate::core::windows::Availability;
 use crate::tui::map::locations::locate_place;
 use crate::tui::map::solar;
-use crate::tui::palette::{Capability, Palette, Role, mix, rgb};
+use crate::tui::palette::{Capability, FADED, Palette, Role, mix, rgb};
 use crate::tui::ribbon;
 use crate::tui::state::AppState;
 
-/// Rows of the framed table that are not places: the frame, the heading and the
-/// overlap row.
-pub(super) const FRAMED_EXTRA_ROWS: u16 = 4;
+/// Rows of the framed table that are neither places nor the overlap row: the frame
+/// and the heading.
+pub(super) const FRAMED_EXTRA_ROWS: u16 = 3;
 
 /// Narrowest bar worth drawing.
 const MIN_BAR: u16 = 12;
@@ -84,10 +84,18 @@ impl Columns {
             .map(|zone| width(&zone.label) + if state.is_home(zone) { 2 } else { 0 })
             .max()
             .unwrap_or(0) as u16;
-        let name_width = longest.clamp(7, if framed { 18 } else { 14 });
+        let clock_width = state.session.clock.time_width();
+        // A narrow table gives up some of the name before any of the time.
+        let most = if framed {
+            18
+        } else {
+            let room = table_width.saturating_sub(MARKERS + 1 + clock_width);
+            room.clamp(7, 14)
+        };
+        let name_width = longest.clamp(7, most);
         let time = MARKERS + name_width + 1;
         // `Fri 10:30`, or `10:30 +1` where space is short.
-        let sky = time + if framed { 10 } else { 9 };
+        let sky = time + clock_width + if framed { 5 } else { 4 };
         let mut used = sky + 2;
         let wanted_bar = (table_width * BAR_SHARE / 100).max(MIN_BAR);
         let mut kept = Vec::new();
@@ -118,6 +126,11 @@ impl Columns {
     }
 }
 
+/// Whether the overlap row is wanted. It says nothing about a single place.
+pub(super) fn has_overlap_row(state: &AppState) -> bool {
+    state.session.overlap_row && state.display_order.len() > 1
+}
+
 /// Draw the table. `framed` adds a border and a heading; without it the table takes
 /// one line per place, below a line of hours if there is room.
 pub(super) fn render(
@@ -139,7 +152,7 @@ pub(super) fn render(
         area
     };
     let heading = framed || inner.height > 3;
-    let overlap = places > 1 && inner.height > 3;
+    let overlap = has_overlap_row(state) && inner.height > 3;
     let body = Rect {
         y: inner.y + u16::from(heading),
         height: inner
@@ -172,17 +185,12 @@ pub(super) fn render(
     for (y, row) in (body.y..).zip(first..first + shown) {
         let line = Rect::new(inner.x, y, inner.width, 1);
         let zone = &state.model.zones[state.display_order[usize::from(row)]];
+        let selected = row == selected;
         draw_place(
-            buffer,
-            line,
-            state,
-            palette,
-            &columns,
-            zone,
-            row == selected,
-            framed,
+            buffer, line, state, palette, &columns, zone, selected, framed,
         );
-        draw_bar(buffer, line.y, state, palette, &axis, zone);
+        let faded = state.focus && !selected;
+        draw_bar(buffer, line.y, state, palette, &axis, zone, faded);
     }
     let overlap_y = body.y + shown;
     if overlap {
@@ -239,8 +247,16 @@ fn draw_place(
     } else {
         palette.style(Role::Muted)
     };
-    let strong = Style::new().add_modifier(Modifier::BOLD);
-    let city = palette.city(zone.color());
+    // While another place has the focus, nothing here stands out.
+    let faded = state.focus && !selected;
+    let tone = |style: Style| if faded { muted } else { style };
+    let strong = tone(Style::new().add_modifier(Modifier::BOLD));
+    let caution = tone(palette.style(Role::Caution));
+    let city = if faded {
+        palette.faded_city(zone.color())
+    } else {
+        palette.city(zone.color())
+    };
     if selected {
         let row = Rect {
             width: columns.bar.saturating_sub(1),
@@ -273,19 +289,19 @@ fn draw_place(
     );
 
     let days_apart = (local.date() - today).get_days();
-    let day_style = if days_apart == 0 {
-        muted
-    } else {
-        palette.style(Role::Caution)
-    };
-    let clock = local.strftime("%H:%M").to_string();
+    let day_style = if days_apart == 0 { muted } else { caution };
+    let clock = state.session.clock;
+    let clock_width = clock.time_width();
+    let time = clock.time(local.time());
+    let time = format!("{time:>0$}", usize::from(clock_width));
     if framed {
         put(columns.time, &local.strftime("%a").to_string(), day_style);
-        put(columns.time + 4, &clock, strong);
+        put(columns.time + 4, &time, strong);
     } else {
-        put(columns.time, &clock, strong);
+        put(columns.time, &time, strong);
         if days_apart != 0 {
-            put(columns.time + 6, &format!("{days_apart:+}"), day_style);
+            let days = format!("{days_apart:+}");
+            put(columns.time + clock_width + 1, &days, day_style);
         }
     }
 
@@ -294,7 +310,7 @@ fn draw_place(
     if solar::is_night(&sun, location.lat, location.lon) {
         put(columns.sky, "☾", muted);
     } else {
-        put(columns.sky, "☼", palette.style(Role::Caution));
+        put(columns.sky, "☼", caution);
     }
 
     let offset = zone.handle.utc_offset_seconds(instant);
@@ -305,7 +321,7 @@ fn draw_place(
                 Style::new(),
             ),
             Extra::Offset => (format_utc_offset_short(offset), Style::new()),
-            Extra::Gap if state.is_home(zone) => ("home".to_string(), palette.style(Role::Caution)),
+            Extra::Gap if state.is_home(zone) => ("home".to_string(), caution),
             Extra::Gap => match offset - home.utc_offset_seconds(instant) {
                 0 => ("same".to_string(), muted),
                 gap => (format_gap(gap), Style::new()),
@@ -315,7 +331,7 @@ fn draw_place(
                 (text.to_string(), palette.style(role))
             }
         };
-        put(*x, &text, style);
+        put(*x, &text, tone(style));
     }
 }
 
@@ -366,10 +382,12 @@ impl Axis {
             return;
         }
         let columns_per_hour = f64::from(self.width) * 60.0 / self.minutes as f64;
+        let format = state.session.clock;
+        let spacing = f64::from(format.hour_width() + 2);
         // Steps that divide the day evenly.
         let every = [1, 2, 3, 4, 6, 12]
             .into_iter()
-            .find(|hours| *hours as f64 * columns_per_hour >= 4.0)
+            .find(|hours| *hours as f64 * columns_per_hour >= spacing)
             .unwrap_or(24);
         let clock = |minute| {
             let local = state.model.home.local_time(self.instant(minute));
@@ -377,13 +395,15 @@ impl Axis {
         };
         for (minute, hour) in ribbon::hour_ticks(self.minutes, every, clock) {
             let column = (minute * i64::from(self.width) / self.minutes) as u16;
+            let label = format.hour(hour);
+            let end = column + label.len() as u16;
             let hidden = [self.now, self.pinned]
                 .into_iter()
                 .flatten()
-                .any(|marker| (column..=column + 1).contains(&marker) || marker + 1 == column);
-            if !hidden && column + 2 <= self.width {
+                .any(|marker| (column..end).contains(&marker) || marker + 1 == column);
+            if !hidden && end <= self.width {
                 let style = palette.style(Role::Muted);
-                buffer.set_string(self.x + column, y, format!("{hour:02}"), style);
+                buffer.set_string(self.x + column, y, label, style);
             }
         }
     }
@@ -423,6 +443,7 @@ fn draw_bar(
     palette: &Palette,
     axis: &Axis,
     zone: &ResolvedZone,
+    faded: bool,
 ) {
     let shoulder = state.shoulder_minutes();
     let coverage = ribbon::column_coverage(
@@ -438,15 +459,39 @@ fn draw_bar(
             let theme = palette.theme();
             let [core, shoulder, off] = counts.map(f64::from);
             let level = (core * CORE_LEVEL + shoulder * SHOULDER_LEVEL + off * OFF_LEVEL)
-                / (core + shoulder + off);
+                / (core + shoulder + off)
+                * if faded { FADED } else { 1.0 };
             let fill = mix(theme.bar, theme.city(zone.color()), level);
             buffer[(x, y)]
                 .set_char(' ')
                 .set_style(Style::new().bg(rgb(fill)));
+        } else if faded {
+            draw_faded_ribbon_cell(buffer, x, y, counts, palette);
         } else {
             draw_ribbon_cell(buffer, x, y, counts, palette);
         }
     }
+}
+
+/// A ribbon cell of a place that is out of focus. Sixteen colours have no dimmer
+/// green or amber, so there it turns to grey shades.
+fn draw_faded_ribbon_cell(
+    buffer: &mut Buffer,
+    x: u16,
+    y: u16,
+    counts: [u16; 3],
+    palette: &Palette,
+) {
+    let (symbol, style) = match palette.capability() {
+        Capability::Truecolor => {
+            let fill = mix(palette.theme().bar, blend_counts(counts, palette), FADED);
+            (' ', Style::new().bg(rgb(fill)))
+        }
+        Capability::Ansi16 | Capability::Monochrome => {
+            (mono_shade(counts), palette.style(Role::Muted))
+        }
+    };
+    buffer[(x, y)].set_char(symbol).set_style(style);
 }
 
 /// How many places can be reached through the day, and how many are at work now.

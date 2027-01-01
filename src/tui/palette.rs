@@ -140,6 +140,9 @@ pub fn rgb((r, g, b): Rgb) -> Color {
     Color::Rgb(r, g, b)
 }
 
+/// Share of its colour that something keeps while another place has the focus.
+pub const FADED: f64 = 0.45;
+
 /// Maps semantic roles to concrete styles for a fixed capability.
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
@@ -172,6 +175,19 @@ impl Palette {
                 Style::new().fg(ANSI_CITIES[index])
             }
             Capability::Monochrome => Style::new(),
+        }
+    }
+
+    /// Text in a place's colour while another place has the focus.
+    pub fn faded_city(&self, color: u8) -> Style {
+        match self.cap {
+            Capability::Truecolor => {
+                let theme = self.theme();
+                Style::new().fg(rgb(mix(theme.bar, theme.city(color), FADED)))
+            }
+            Capability::Ansi16 | Capability::Monochrome => {
+                self.city(color).add_modifier(Modifier::DIM)
+            }
         }
     }
 

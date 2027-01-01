@@ -53,7 +53,7 @@ struct Screen {
 }
 
 impl Screen {
-    fn plan(area: Rect, view: ViewMode, places: u16, windows: u16) -> Self {
+    fn plan(area: Rect, view: ViewMode, places: u16, overlap: bool, windows: u16) -> Self {
         let Rect { width, height, .. } = area;
         let small = width < FULL_WIDTH || height < FULL_HEIGHT;
         let map_only = view == ViewMode::Map
@@ -70,11 +70,12 @@ impl Screen {
             (body, 0)
         } else if compact {
             // A line of hours and the overlap row come with the places.
-            let wanted = places.saturating_add(1 + u16::from(places > 1));
+            let wanted = places.saturating_add(1 + u16::from(overlap));
             (0, wanted.min(body - u16::from(height >= 10)))
         } else {
-            let full = places.saturating_add(table::FRAMED_EXTRA_ROWS);
-            let least = places.min(MIN_PLACES_WITH_MAP) + table::FRAMED_EXTRA_ROWS;
+            let extra = table::FRAMED_EXTRA_ROWS + u16::from(overlap);
+            let full = places.saturating_add(extra);
+            let least = places.min(MIN_PLACES_WITH_MAP) + extra;
             let room = body - 1;
             let fits = world::rows_for_width(width);
             let map = if view != ViewMode::Both || room < least + MIN_MAP_ROWS {
@@ -131,7 +132,8 @@ pub fn render_to_buffer_with_palette(
     }
     let places = state.display_order.len() as u16;
     let windows = state.model.classified_windows().len() as u16;
-    let screen = Screen::plan(area, state.view, places, windows);
+    let overlap = table::has_overlap_row(state);
+    let screen = Screen::plan(area, state.view, places, overlap, windows);
 
     draw_top(buffer, screen.top, state, palette);
     if let Some(area) = screen.map {
@@ -168,7 +170,7 @@ pub fn render_to_buffer_with_palette(
 
     dialogs::render_modal(buffer, area, state, palette);
     if state.show_help {
-        dialogs::render_help(buffer, area, palette);
+        dialogs::render_help(buffer, area, state, palette);
     }
 }
 
@@ -212,18 +214,16 @@ fn draw_top(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette
     let home = state.model.home.local_time(instant);
     let strong = Style::new().add_modifier(Modifier::BOLD);
     let muted = palette.style(Role::Muted);
-    let time = home.strftime("%H:%M").to_string();
+    let clock = state.session.clock;
+    let time = clock.time(home.time());
     let mut parts = vec![
         Span::raw(home.strftime(" %a %d %b %Y ").to_string()),
         Span::styled(time.clone(), strong),
         Span::styled(format!(" {}", state.model.home_label), muted),
     ];
     if state.model.home != ZoneHandle::UTC {
-        let utc = Offset::UTC.to_datetime(instant);
-        parts.push(Span::styled(
-            utc.strftime(" · %H:%M UTC").to_string(),
-            muted,
-        ));
+        let utc = clock.time(Offset::UTC.to_datetime(instant).time());
+        parts.push(Span::styled(format!(" · {utc} UTC"), muted));
     }
     let room = usize::from(chip_x.saturating_sub(area.x + 1));
     while parts.len() > 2 && parts.iter().map(Span::width).sum::<usize>() > room {
@@ -276,12 +276,13 @@ fn describe_window(
     } else {
         format!("{}/{}", window.zones_in_window, window.total_zones)
     };
+    let clock = |zone: &ZoneHandle, instant| {
+        let local = zone.local_time(instant);
+        state.session.clock.time(local.time())
+    };
     let times = |zone: &ZoneHandle| {
-        format!(
-            "{}–{}",
-            zone.local_time(window.start_utc).strftime("%H:%M"),
-            zone.local_time(window.end_utc).strftime("%H:%M")
-        )
+        let (start, end) = (window.start_utc, window.end_utc);
+        format!("{}–{}", clock(zone, start), clock(zone, end))
     };
     let home = &state.model.home;
     let mut spans = vec![
@@ -339,10 +340,8 @@ fn facts(zone: &ResolvedZone, state: &AppState, palette: &Palette) -> Vec<Vec<Sp
     let muted = palette.style(Role::Muted);
     let caution = palette.style(Role::Caution);
     let clock = |instant| {
-        zone.handle
-            .local_time(instant)
-            .strftime("%H:%M")
-            .to_string()
+        let local = zone.handle.local_time(instant);
+        state.session.clock.time(local.time())
     };
     let name = palette.city(zone.color()).add_modifier(Modifier::BOLD);
     let mut facts = vec![vec![
@@ -447,6 +446,7 @@ fn draw_keys(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palett
         ("e", "edit"),
         ("*", "home"),
         ("x", "remove"),
+        ("Enter", "focus"),
         ("o", sort.as_str()),
         ("J/K", "move"),
         ("?", "help"),
@@ -471,12 +471,12 @@ fn draw_keys(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palett
 fn day_and_time(state: &AppState, zone: &ZoneHandle) -> String {
     let instant = state.instant();
     let local = zone.local_time(instant);
-    let format = if local.date() == state.model.home.local_time(instant).date() {
-        "%H:%M"
+    let time = state.session.clock.time(local.time());
+    if local.date() == state.model.home.local_time(instant).date() {
+        time
     } else {
-        "%a %H:%M"
-    };
-    local.strftime(format).to_string()
+        format!("{} {time}", local.strftime("%a"))
+    }
 }
 
 /// Signed distance from now, e.g. `+2h15m`, `-3d`, `now`.

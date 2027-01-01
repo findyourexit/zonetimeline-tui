@@ -1,7 +1,7 @@
 # Hero demo GIF for the top of the README (-> assets/demo.gif).
 #
-# A guided tour: the map and table together as time moves, then the map alone, the
-# table alone, and back.
+# A guided tour: the map and table together as time moves, focus on one place, then
+# the map alone, the table alone, and back.
 #
 # Regenerate from the repo root:
 #   cargo build --release && vhs tapes/demo.tape
@@ -43,8 +43,16 @@ Right@130ms 40
 Sleep 1.2s
 
 # Walk down the list; the details line follows.
-Down@900ms 3
-Sleep 1.2s
+Down@900ms 2
+Sleep 1s
+
+# Focus on one place, then the next, and leave.
+Enter
+Sleep 1.6s
+Down
+Sleep 1.6s
+Enter
+Sleep 1s
 
 # Back to now.
 Type "n"

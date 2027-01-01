@@ -47,6 +47,9 @@ pub fn run(mut state: AppState) -> Result<()> {
         if state.show_help {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('?') => state.show_help = false,
+                KeyCode::Char(' ') | KeyCode::Right | KeyCode::Down | KeyCode::PageDown => {
+                    state.help_page += 1;
+                }
                 _ => {}
             }
             continue;
@@ -107,7 +110,13 @@ pub fn run(mut state: AppState) -> Result<()> {
             KeyCode::Down | KeyCode::Char('j') => state.focus_down(),
             KeyCode::Char('n') => state.jump_to_now(),
             KeyCode::Char('m') => state.cycle_view(),
-            KeyCode::Char('?') => state.show_help = true,
+            KeyCode::Enter => state.toggle_focus(),
+            KeyCode::Esc => state.focus = false,
+            KeyCode::Char('t') => state.toggle_clock(),
+            KeyCode::Char('L') => state.toggle_map_labels(),
+            KeyCode::Char('N') => state.cycle_night_shade(),
+            KeyCode::Char('O') => state.toggle_overlap_row(),
+            KeyCode::Char('?') => state.open_help(),
             _ => {}
         }
     }
