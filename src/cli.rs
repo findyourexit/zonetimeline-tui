@@ -11,6 +11,11 @@ use jiff::civil::Time;
 #[derive(Debug, Parser)]
 #[command(name = "ztl", about = "zone time line", version)]
 pub struct Cli {
+    /// Show only these places for this session: cities or timezones, with an optional name
+    /// (e.g. `ztl Naples "Mum=Europe/London"`).
+    #[arg(value_name = "PLACE")]
+    pub places: Vec<String>,
+
     /// Start at this UTC time today, as `HH` or `HH:MM` (defaults to now).
     #[arg(short = 't', long, value_parser = parse_hhmm)]
     pub time: Option<Time>,
@@ -19,11 +24,11 @@ pub struct Cli {
     #[arg(short = 'n', long)]
     pub nhours: Option<u16>,
 
-    /// Add a timezone to your list for this session (repeatable, e.g. `-z US/Eastern -z Europe/London`).
+    /// Add a city or timezone to your list for this session (repeatable, e.g. `-z Boston -z Europe/London`).
     #[arg(short = 'z', long)]
     pub zone: Vec<String>,
 
-    /// Show only these timezones for this session, comma-separated (e.g. `-Z US/Eastern,Europe/London`).
+    /// Show only these cities or timezones for this session, comma-separated (e.g. `-Z Boston,Europe/London`).
     #[arg(short = 'Z', long, value_delimiter = ',')]
     pub zones: Vec<String>,
 
@@ -51,7 +56,7 @@ pub struct Cli {
     pub shoulder_hours: Option<u16>,
 
     /// Reset saved places and settings to the defaults, keeping a backup.
-    #[arg(long, conflicts_with_all = ["time", "nhours", "zone", "zones", "width", "plain", "map", "shoulder_hours"])]
+    #[arg(long, conflicts_with_all = ["places", "time", "nhours", "zone", "zones", "width", "plain", "map", "shoulder_hours"])]
     pub reset: bool,
 
     /// Optional subcommand (e.g. `list`).

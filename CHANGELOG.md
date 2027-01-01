@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **City search.** <kbd>a</kbd> now finds about 12,000 cities by name, other names (`napoli`, `nyc`), state or country, with or without accents, and works offline. Each city is drawn at its own spot on the map.
+- Name places on the command line: `ztl Naples "Mum=Europe/London"`. `--zones` and `--zone` accept cities too, and a near miss suggests what you may have meant.
+- Name a place as you add it by typing `Mum=naples`.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added

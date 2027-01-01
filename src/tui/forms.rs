@@ -1,12 +1,14 @@
-//! Modal dialog data types and timezone picker helpers.
+//! Modal dialog data types and helpers for the add box.
 //!
-//! Defines the [`Modal`] enum (the zone picker, the working-hours editor and the
+//! Defines the [`Modal`] enum (the add box, the working-hours editor and the
 //! go-to box), the 48 half-hour [`TIME_SLOTS`] used by the window editor, and
-//! functions for building and filtering the timezone picker list.
+//! functions that search for places and describe the results.
 
 use jiff::Timestamp;
 
-use crate::core::timezones::{all_timezones, parse_zone};
+use crate::core::cities::{Candidate, fold, search};
+use crate::core::place::split_name;
+use crate::core::timezones::parse_zone;
 use crate::core::windows::Weekdays;
 
 /// Which pane of the Edit Window modal currently has focus.
@@ -42,28 +44,16 @@ pub fn format_time_slot(index: usize) -> String {
     format!("{:02}:{:02}", h, m)
 }
 
-/// A single entry in the timezone picker list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ZonePickerEntry {
-    /// Canonical zone name used when adding to the session (e.g. `"America/New_York"`).
-    pub name: String,
-    /// Human-readable display string including offset and current local time.
-    pub display: String,
-    /// Lowercased search key for fuzzy filtering.
-    pub search_key: String,
-}
-
 /// Active modal dialog state.
 ///
 /// Each variant carries all the transient UI state for its dialog
 /// (filter text, cursor position, scroll offset, etc.).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Modal {
-    /// Fuzzy-filter timezone picker for adding a new zone.
+    /// Search box for adding a city or time zone.
     AddZone {
         input: String,
-        entries: Vec<ZonePickerEntry>,
-        filtered: Vec<usize>,
+        results: Vec<Candidate>,
         selected: usize,
         scroll_offset: usize,
     },
@@ -85,73 +75,43 @@ pub enum Modal {
     },
 }
 
-/// Build the full list of timezone picker entries, including a "local" entry
-/// (the host's system timezone) followed by every IANA zone except the synonyms of UTC.
-pub fn build_picker_entries(now_utc: Timestamp) -> Vec<ZonePickerEntry> {
-    let mut entries = Vec::with_capacity(600);
+/// One line of the add box, as text.
+pub struct CandidateText {
+    pub name: String,
+    /// Region and country, or the zone behind `Local`.
+    pub detail: String,
+    /// Local time and UTC offset.
+    pub time: String,
+}
 
-    // "local" entry
-    if let Ok(name) = iana_time_zone::get_timezone()
-        && let Ok(handle) = parse_zone(&name)
-    {
-        let local = handle.local_time(now_utc);
-        let offset_secs = handle.utc_offset_seconds(now_utc);
-        entries.push(ZonePickerEntry {
-            name: "local".to_string(),
-            display: format!(
-                "local ({})  ({}, {})",
-                name,
-                format_offset(offset_secs),
-                local.strftime("%H:%M")
-            ),
-            search_key: search_text(&format!("local {name}")),
-        });
-    }
-
-    // All IANA timezones (UTC once, without its synonyms)
-    for name in all_timezones() {
-        if matches!(
-            name.as_str(),
-            "GMT" | "Etc/UTC" | "Etc/GMT" | "Etc/Greenwich"
-        ) {
-            continue;
+/// Describe a search result for the add box.
+pub fn describe(candidate: &Candidate, now_utc: Timestamp) -> CandidateText {
+    let place = candidate.place();
+    let (name, detail) = match candidate {
+        Candidate::Local => (place.label(), String::new()),
+        Candidate::City(city) if city.region.is_empty() || fold(city.region) == fold(city.name) => {
+            (city.name.to_string(), city.country.to_string())
         }
-        let Ok(handle) = parse_zone(name) else {
-            continue;
-        };
-        let local = handle.local_time(now_utc);
-        let offset_secs = handle.utc_offset_seconds(now_utc);
-        entries.push(ZonePickerEntry {
-            display: format!(
-                "{}  ({}, {})",
-                name,
-                format_offset(offset_secs),
-                local.strftime("%H:%M")
-            ),
-            search_key: search_text(name),
-            name: name.clone(),
-        });
-    }
-
-    entries
+        Candidate::City(city) => (
+            city.name.to_string(),
+            format!("{}, {}", city.region, city.country),
+        ),
+        Candidate::Zone(name) => (name.to_string(), String::new()),
+    };
+    let time = parse_zone(&place.zone).map_or_else(
+        |_| String::new(),
+        |handle| {
+            let local = handle.local_time(now_utc);
+            let offset = format_offset(handle.utc_offset_seconds(now_utc));
+            format!("{}  {offset:<9}", local.strftime("%H:%M"))
+        },
+    );
+    CandidateText { name, detail, time }
 }
 
-/// Normalise text for picker matching: lowercase, with underscores as spaces.
-fn search_text(text: &str) -> String {
-    text.to_lowercase().replace('_', " ")
-}
-
-/// Return indices into `entries` whose `search_key` contains every word of
-/// `filter` (case-insensitive). An empty filter returns all indices.
-pub fn refilter(entries: &[ZonePickerEntry], filter: &str) -> Vec<usize> {
-    let filter = search_text(filter);
-    let words: Vec<&str> = filter.split_whitespace().collect();
-    entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| words.iter().all(|word| entry.search_key.contains(word)))
-        .map(|(i, _)| i)
-        .collect()
+/// Results for what has been typed, ignoring a leading `Name=`.
+pub fn matches(input: &str) -> Vec<Candidate> {
+    search(split_name(input).1)
 }
 
 /// Format a UTC offset in seconds as a compact string (e.g. `"UTC+5"` or `"UTC+5:30"`).

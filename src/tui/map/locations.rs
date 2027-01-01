@@ -1,6 +1,6 @@
 //! Resolve a zone to a point on the map.
 //!
-//! Named IANA zones look up their representative coordinate in the vendored
+//! A place with its own location is drawn there. Otherwise named IANA zones look up their representative coordinate in the vendored
 //! [`ZONE_COORDS`] table. Fixed-offset zones (and the rare named zone missing
 //! from the table) have no real location, so they are placed on the equator at
 //! the longitude matching their current UTC offset (15° per hour) and tagged
@@ -8,6 +8,7 @@
 
 use jiff::Timestamp;
 
+use crate::core::model::ResolvedZone;
 use crate::core::timezones::ZoneHandle;
 use crate::tui::map::projection::wrap_lon;
 use crate::tui::map::zone_coords::ZONE_COORDS;
@@ -15,7 +16,7 @@ use crate::tui::map::zone_coords::ZONE_COORDS;
 /// How a zone's map position was derived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
-    /// A real geographic coordinate from the IANA table.
+    /// A real geographic coordinate.
     Geographic,
     /// A synthetic equator position derived from the zone's UTC offset.
     Offset,
@@ -27,6 +28,18 @@ pub struct ZoneLocation {
     pub lat: f64,
     pub lon: f64,
     pub placement: Placement,
+}
+
+/// Where to draw `zone`: its own location if it has one, else its time zone's.
+pub fn locate_place(zone: &ResolvedZone, now_utc: Timestamp) -> ZoneLocation {
+    match zone.place.location {
+        Some(location) => ZoneLocation {
+            lat: location.lat(),
+            lon: location.lon(),
+            placement: Placement::Geographic,
+        },
+        None => locate(&zone.handle, now_utc),
+    }
 }
 
 /// Resolve a zone handle to a map position at `now_utc` (needed for the offset

@@ -3,6 +3,8 @@
 //! This module contains the data model, timezone resolution, and work-window
 //! definitions used to compute overlap between participants in different zones.
 
+/// The bundled city list and search.
+pub mod cities;
 /// Parsing for the go-to box (`15:30`, `+2h`, `2027-03-28 09:00`).
 pub mod goto;
 /// Domain model: session config, minute-level bitmap, overlap analysis.
