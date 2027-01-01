@@ -18,12 +18,14 @@ use crate::core::windows::{WEEK, Weekdays, day_name};
 use crate::tui::forms::{CandidateText, Modal, OnlineSearch, describe};
 use crate::tui::palette::{Palette, Role};
 use crate::tui::state::AppState;
+use crate::updates;
 
 pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
     let key_style = palette.style(Role::KeyHint);
     let desc_style = palette.style(Role::Label);
 
-    let sections: [(&str, &[(&str, &str)]); 4] = [
+    let news: (&str, &[(&str, &str)]) = ("What's new", &[("", updates::WHATS_NEW)]);
+    let mut sections: Vec<(&str, &[(&str, &str)])> = vec![
         (
             "Time",
             &[
@@ -77,6 +79,7 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
             ],
         ),
     ];
+    sections.insert(if state.updated { 0 } else { sections.len() }, news);
     let mut lines: Vec<Line> = Vec::new();
     for (title, keys) in sections {
         if !lines.is_empty() {
@@ -87,8 +90,13 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
             palette.style(Role::Heading),
         )));
         for (key, description) in keys {
+            // A line without a key is a link, and needs the room.
+            let key = match key.len() {
+                0 => " ".to_string(),
+                _ => format!("  {key:<14}"),
+            };
             lines.push(Line::from(vec![
-                Span::styled(format!("  {key:<14}"), key_style),
+                Span::styled(key, key_style),
                 Span::styled(*description, desc_style),
             ]));
         }
@@ -109,7 +117,7 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
         " Esc or ? to close ".to_string()
     };
     let lines: Vec<Line> = lines.into_iter().skip(page * room).take(room).collect();
-    let popup = centered_rect(area, 48, content_height);
+    let popup = centered_rect(area, 54, content_height);
     Clear.render(popup, buffer);
     Paragraph::new(lines)
         .block(

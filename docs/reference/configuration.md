@@ -60,6 +60,8 @@ Linux uses `$XDG_CONFIG_HOME` in place of `~/.config` when it is set.
 
 `--config PATH` uses another file, for both reading and saving. On macOS and Linux, if there is no file above, `ztl` reads one at `zonetimeline/config` in the same folder, but never writes to it.
 
+The last version you have run is kept apart from your settings, in a file called `last-version`, so that `ztl` can tell you once about an update. It is in the same folder on macOS, `~/.local/state/zonetimeline-tui/` on Linux and `%LOCALAPPDATA%\zonetimeline-tui\data\` on Windows.
+
 ## Places
 
 Each `[[places]]` needs a `zone`: an IANA name, `local`, `UTC`, or an offset such as `UTC+5:30`. The rest is optional:

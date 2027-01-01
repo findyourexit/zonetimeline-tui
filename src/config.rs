@@ -457,6 +457,11 @@ impl Store {
         }
     }
 
+    /// Whether the config file failed to load.
+    pub fn is_unreadable(&self) -> bool {
+        self.unreadable
+    }
+
     /// Apply `change` and write the file if that altered anything. Settings that
     /// came from command-line flags are left as they are on disk, as are comments
     /// and anything else in the file that `change` did not touch.

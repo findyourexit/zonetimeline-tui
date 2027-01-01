@@ -74,6 +74,8 @@ pub struct AppState {
     pub show_help: bool,
     /// Page of help on screen, counted on past the last one; drawing wraps it.
     pub help_page: usize,
+    /// This is the first run of a new version, so help starts with what's new.
+    pub updated: bool,
     /// Show the clock changes ahead.
     pub show_clock_changes: bool,
     /// Show the line of keys at the bottom.
@@ -123,6 +125,7 @@ impl AppState {
             focus: false,
             show_help: false,
             help_page: 0,
+            updated: false,
             show_clock_changes: false,
             show_keys: true,
             timeline_hours: None,
