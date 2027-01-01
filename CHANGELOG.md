@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
 ### Added
 
 - **The weather.** <kbd>W</kbd> shows it in °C or °F for each place, in the table, the details and the ambient view.
