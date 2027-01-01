@@ -6,6 +6,10 @@
 //! reproducible instead of hand-maintained, and CI regenerates then diffs to
 //! catch drift.
 //!
+//! `cargo xtask gen-zone-grid` rewrites `src/tui/map/zone_grid.bin`, the time zone
+//! of every quarter-degree cell of land. Its download is large, so CI only checks it
+//! when this crate or the file changes.
+//!
 //! `cargo xtask gen-cities` rewrites `src/core/cities.txt` from GeoNames. That
 //! source changes daily and has no versions to pin, so CI does not check it.
 //!
@@ -18,9 +22,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use serde_json::Value;
 use zonetimeline_tui::core::cities::fold;
 use zonetimeline_tui::core::timezones::parse_zone;
+use zonetimeline_tui::tui::map::zone_grid::{CELLS_PER_DEGREE, COLUMNS, LAT_MAX, ROWS};
 
 /// Pinned upstream revision of `nvkelso/natural-earth-vector`.
 const NE_REF: &str = "v5.1.2";
@@ -30,9 +36,9 @@ const TZ_REF: &str = "2026a";
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("gen-map-data") => gen_map_data(),
+        Some("gen-zone-grid") => gen_zone_grid(),
         Some("gen-cities") => gen_cities(),
-        Some(other) => bail!("unknown command {other:?}; try `gen-map-data` or `gen-cities`"),
-        None => bail!("usage: cargo xtask <gen-map-data|gen-cities>"),
+        _ => bail!("usage: cargo xtask <gen-map-data|gen-zone-grid|gen-cities>"),
     }
 }
 
@@ -377,12 +383,18 @@ fn gen_cities() -> Result<()> {
 
 /// Fetch `<name>.zip` from GeoNames and return the `<name>.txt` inside it.
 fn fetch_zipped(name: &str) -> Result<String> {
-    let zip = std::env::temp_dir().join(format!("ztl-{}-{name}.zip", std::process::id()));
-    std::fs::write(&zip, fetch_bytes(&format!("{GEONAMES}/{name}.zip"))?)?;
+    let text = fetch_from_zip(&format!("{GEONAMES}/{name}.zip"), &format!("{name}.txt"))?;
+    String::from_utf8(text).context("city list was not UTF-8")
+}
+
+/// Download the zip file at `url` and return `member` from it.
+fn fetch_from_zip(url: &str, member: &str) -> Result<Vec<u8>> {
+    let zip = std::env::temp_dir().join(format!("ztl-{}-{member}.zip", std::process::id()));
+    std::fs::write(&zip, fetch_bytes(url)?)?;
     let out = Command::new("unzip")
         .arg("-p")
         .arg(&zip)
-        .arg(format!("{name}.txt"))
+        .arg(member)
         .output()
         .context("running unzip")?;
     std::fs::remove_file(&zip)?;
@@ -392,5 +404,162 @@ fn fetch_zipped(name: &str) -> Result<String> {
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    String::from_utf8(out.stdout).context("city list was not UTF-8")
+    Ok(out.stdout)
+}
+
+/// Pinned release of `evansiroky/timezone-boundary-builder`.
+const TZBB_REF: &str = "2026f";
+
+#[derive(Deserialize)]
+struct FeatureCollection {
+    features: Vec<Feature>,
+}
+
+#[derive(Deserialize)]
+struct Feature {
+    properties: Properties,
+    geometry: Geometry,
+}
+
+#[derive(Deserialize)]
+struct Properties {
+    tzid: Option<String>,
+}
+
+type Ring = Vec<[f64; 2]>;
+
+#[derive(Deserialize)]
+#[serde(tag = "type", content = "coordinates")]
+enum Geometry {
+    Polygon(Vec<Ring>),
+    MultiPolygon(Vec<Vec<Ring>>),
+}
+
+impl Geometry {
+    fn polygons(&self) -> &[Vec<Ring>] {
+        match self {
+            Self::Polygon(rings) => std::slice::from_ref(rings),
+            Self::MultiPolygon(polygons) => polygons,
+        }
+    }
+}
+
+fn gen_zone_grid() -> Result<()> {
+    let land: FeatureCollection = serde_json::from_slice(&fetch_bytes(&format!(
+        "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/{NE_REF}/geojson/ne_50m_land.geojson"
+    ))?)
+    .context("parsing land")?;
+    let zones: FeatureCollection = serde_json::from_slice(&fetch_from_zip(
+        &format!("https://github.com/evansiroky/timezone-boundary-builder/releases/download/{TZBB_REF}/timezones-1970.geojson.zip"),
+        "combined-1970.json",
+    )?)
+    .context("parsing time zone borders")?;
+
+    let mut is_land = vec![false; COLUMNS * ROWS];
+    for polygon in land.features.iter().flat_map(|f| f.geometry.polygons()) {
+        fill_polygon(polygon, |cell| is_land[cell] = true);
+    }
+    let mut names = Vec::new();
+    let mut cells = vec![0u16; COLUMNS * ROWS]; // 0 is no zone; otherwise index + 1
+    for feature in &zones.features {
+        let name = feature.properties.tzid.as_deref().context("no tzid")?;
+        parse_zone(name)?;
+        names.push(name);
+        for polygon in feature.geometry.polygons() {
+            fill_polygon(polygon, |cell| cells[cell] = names.len() as u16);
+        }
+    }
+    spread_zones(&mut cells);
+    for (zone, land) in cells.iter_mut().zip(&is_land) {
+        if !land {
+            *zone = 0;
+        }
+    }
+
+    let mut out = format!(
+        "# The time zone of each quarter-degree cell of land. 0 is water.\n\
+         # Made from timezone-boundary-builder {TZBB_REF}, which contains information from\n\
+         # OpenStreetMap (https://www.openstreetmap.org/copyright), and Natural Earth\n\
+         # {NE_REF} land (public domain). This file is made available under the Open\n\
+         # Database License 1.0: https://opendatacommons.org/licenses/odbl/1-0/\n\
+         # Generated by `cargo xtask gen-zone-grid`. Do not edit by hand.\n\
+         # zone names, then an empty line, then runs of (zone, length) from the north-west\n"
+    )
+    .into_bytes();
+    for name in &names {
+        out.extend_from_slice(name.as_bytes());
+        out.push(b'\n');
+    }
+    out.push(b'\n');
+    for run in cells.chunk_by(|a, b| a == b) {
+        push_varint(&mut out, usize::from(run[0]));
+        push_varint(&mut out, run.len());
+    }
+
+    let path = repo_root().join("src/tui/map/zone_grid.bin");
+    std::fs::write(&path, &out).with_context(|| format!("writing {}", path.display()))?;
+    println!("wrote {} ({} bytes)", path.display(), out.len());
+    Ok(())
+}
+
+/// Call `fill` with every grid cell whose centre is inside `rings` (even-odd rule).
+fn fill_polygon(rings: &[Ring], mut fill: impl FnMut(usize)) {
+    let column_of = |lon: f64| (lon + 180.0) * CELLS_PER_DEGREE - 0.5;
+    let row_of = |lat: f64| (LAT_MAX - lat) * CELLS_PER_DEGREE - 0.5;
+    let mut crossings: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
+    for ring in rings {
+        for edge in ring.windows(2) {
+            let (x0, y0) = (column_of(edge[0][0]), row_of(edge[0][1]));
+            let (x1, y1) = (column_of(edge[1][0]), row_of(edge[1][1]));
+            // Rows in (top, bottom], so a shared vertex counts once.
+            let first = (y0.min(y1).floor() + 1.0).max(0.0) as usize;
+            let last = y0.max(y1).floor().min(ROWS as f64 - 1.0);
+            if last < 0.0 {
+                continue;
+            }
+            for row in first..=last as usize {
+                let x = x0 + (row as f64 - y0) / (y1 - y0) * (x1 - x0);
+                crossings.entry(row).or_default().push(x);
+            }
+        }
+    }
+    for (row, mut xs) in crossings {
+        xs.sort_by(f64::total_cmp);
+        for span in xs.chunks_exact(2) {
+            let first = span[0].ceil().max(0.0) as usize;
+            let end = (span[1].ceil().max(0.0) as usize).min(COLUMNS);
+            (first..end).for_each(|column| fill(row * COLUMNS + column));
+        }
+    }
+}
+
+/// Give cells without a zone their nearest neighbour's, a ring at a time. The two
+/// sources draw coasts slightly differently, which leaves slivers of land uncovered.
+fn spread_zones(cells: &mut [u16]) {
+    let mut frontier: Vec<usize> = (0..cells.len()).filter(|&i| cells[i] != 0).collect();
+    while !frontier.is_empty() {
+        let mut next = Vec::new();
+        for cell in frontier {
+            let (row, column) = (cell / COLUMNS, cell % COLUMNS);
+            let sideways = [column + 1, column + COLUMNS - 1].map(|c| row * COLUMNS + c % COLUMNS);
+            let above = (row > 0).then(|| cell - COLUMNS);
+            let below = (row + 1 < ROWS).then(|| cell + COLUMNS);
+            for neighbour in sideways.into_iter().chain(above).chain(below) {
+                if cells[neighbour] == 0 {
+                    cells[neighbour] = cells[cell];
+                    next.push(neighbour);
+                }
+            }
+        }
+        frontier = next;
+    }
+}
+
+/// Append `value` seven bits at a time, lowest first; the top bit marks more to come.
+fn push_varint(out: &mut Vec<u8>, mut value: usize) {
+    while value >= 0x80 {
+        out.push(value as u8 | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
 }
