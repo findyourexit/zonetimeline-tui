@@ -5,9 +5,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Widget};
+use ratatui::widgets::{Clear, Widget};
 
-use super::dialogs::centered_rect;
+use super::dialogs::{centered_rect, popup_block};
 use super::{fit, format_gap, width};
 use crate::core::model::ResolvedZone;
 use crate::core::timezones::format_utc_offset_short;
@@ -62,12 +62,7 @@ pub(super) fn render(buffer: &mut Buffer, area: Rect, state: &AppState, palette:
     let popup = centered_rect(area, 102, places.saturating_add(4));
     Clear.render(popup, buffer);
     let muted = palette.style(Role::Muted);
-    let block = Block::bordered()
-        .border_style(palette.style(Role::Border))
-        .title(Span::styled(
-            " Clock changes ",
-            palette.style(Role::Heading),
-        ))
+    let block = popup_block("Clock changes", palette)
         .title_bottom(Line::from(Span::styled(" Esc or D to close ", muted)).right_aligned());
     let inner = block.inner(popup);
     block.render(popup, buffer);

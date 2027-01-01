@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Titles of pop-up boxes, such as working hours, alerts and add place, are easy to read again. In 0.14.0 they had the faint colour of the border.
+
 ## [0.14.0] - 2027-01-01
 
 ### Added

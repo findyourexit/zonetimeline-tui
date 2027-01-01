@@ -680,6 +680,45 @@ fn themes_change_nothing_without_24_bit_colour() {
 }
 
 #[test]
+fn popup_titles_stand_out_from_their_borders() {
+    type Open = fn(&mut AppState);
+    let popups: [(&str, Open); 8] = [
+        ("Help", AppState::open_help),
+        ("Clock changes", |state| state.show_clock_changes = true),
+        ("Alerts", AppState::open_alerts),
+        ("New alert", AppState::open_new_alert),
+        ("Go to", AppState::open_goto),
+        ("Follow a time", AppState::open_follow),
+        ("Add Place", AppState::open_add_zone),
+        ("Working hours: Los Angeles", AppState::open_edit_window),
+    ];
+    let area = Rect::new(0, 0, 120, 40);
+    for (title, open) in popups {
+        let mut state = world_state();
+        open(&mut state);
+        for theme in ThemeName::ALL {
+            let palette = Palette::themed(Capability::Truecolor, theme);
+            let mut buffer = Buffer::empty(area);
+            render_to_buffer_with_palette(&mut buffer, area, &state, &palette);
+            let framed = format!("┌ {title} ─");
+            let (y, x) = rows(&buffer)
+                .iter()
+                .enumerate()
+                .find_map(|(y, row)| {
+                    let at = row.find(&framed)?;
+                    Some((y as u16, row[..at].chars().count() as u16))
+                })
+                .unwrap_or_else(|| panic!("{title:?} is not on a border"));
+            let border = buffer[(x, y)].fg;
+            for offset in 0..title.len() as u16 {
+                let cell = &buffer[(x + 2 + offset, y)];
+                assert_ne!(cell.fg, border, "{title:?} in {theme:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn help_starts_with_the_news_after_an_update() {
     let link = "https://tomlarcher.com/zonetimeline-tui/whats-new";
     for (w, h) in [(120, 40), (80, 24), (60, 10)] {
