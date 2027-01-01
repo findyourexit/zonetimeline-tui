@@ -10,6 +10,7 @@
 //! - [`core`] -- domain model: places, time zones, working hours, overlap
 //! - [`online`] -- the weather and city search, which are off until asked for
 //! - [`render`] -- output for scripts and status bars
+//! - [`updates`] -- telling people once about a new version
 //! - [`tui`] -- interactive terminal UI built on ratatui
 
 /// Top-level entry point; dispatches to the TUI or plain-text renderer.
@@ -33,3 +34,5 @@ pub mod render;
 /// Interactive terminal UI built on ratatui.
 #[doc(hidden)]
 pub mod tui;
+#[doc(hidden)]
+pub mod updates;

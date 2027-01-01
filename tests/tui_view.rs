@@ -625,3 +625,19 @@ fn themes_change_nothing_without_24_bit_colour() {
         }
     }
 }
+
+#[test]
+fn help_starts_with_the_news_after_an_update() {
+    let link = "https://tomlarcher.com/zonetimeline-tui/whats-new";
+    for (w, h) in [(120, 40), (80, 24), (60, 10)] {
+        let mut state = world_state();
+        state.open_help();
+        let usual = text(&state, w, h);
+        assert_eq!(usual.contains(link), h == 40, "usually last, at {w}x{h}");
+
+        state.updated = true;
+        let screen = text(&state, w, h);
+        let news = screen.find(link).expect("link is on the first page");
+        assert!(news < screen.find("Earlier / later").unwrap());
+    }
+}

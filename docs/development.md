@@ -18,6 +18,10 @@ vhs tapes/ambient.tape   # ambient view    -> assets/ambient.gif
 
 A release records them again, so this is only needed to see a change beforehand.
 
+## Before a Release
+
+When a version adds features, update [What's New](whats-new.md) first. `ztl` sends people there the first time they open it. Versions with only fixes, such as 0.13.1, say nothing.
+
 ## Refreshing the Map Data
 
 ```bash

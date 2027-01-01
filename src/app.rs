@@ -26,6 +26,7 @@ use crate::render::plain::render_plain;
 use crate::tui::palette::{Capability, Palette};
 use crate::tui::state::AppState;
 use crate::tui::view::render_to_buffer_with_palette;
+use crate::updates;
 
 /// Size of `--once` when there is no terminal to fill.
 const PRINT_SIZE: (u16, u16) = (120, 40);
@@ -79,6 +80,7 @@ pub fn run() -> Result<()> {
             )
         }
     };
+    let unreadable = store.is_unreadable();
 
     let now = Timestamp::now();
     let mut session = merge_with_cli(&cli, &file)?;
@@ -113,6 +115,16 @@ pub fn run() -> Result<()> {
         state.open_ambient();
     }
     state.status = notice;
+    // Keep it for another time if it would go unseen, or hide a more urgent message.
+    if !cli.ambient && !unreadable {
+        let used_before = roots.new_config_path.exists() || roots.legacy_config_path.exists();
+        state.updated = updates::record_path()
+            .is_some_and(|path| updates::is_news(&path, updates::VERSION, used_before));
+        if state.updated {
+            let version = updates::VERSION;
+            state.status = Some(format!("Updated to {version}: press ? for what's new"));
+        }
+    }
     crate::tui::app::run(state)
 }
 

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **What's new, after an update.** The first time a version with new features opens, `ztl` says so, and <kbd>?</kbd> starts with a link to what has changed. It doesn't use the network to do this.
 - [What's New](https://tomlarcher.com/zonetimeline-tui/whats-new/) covers everything since 0.4, and [Upgrading](https://tomlarcher.com/zonetimeline-tui/getting-started/#upgrading) explains why `brew upgrade` can skip `ztl` without saying so.
 
 ## [0.12.1] - 2027-01-01

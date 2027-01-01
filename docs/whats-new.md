@@ -18,6 +18,8 @@
 | [Themes](guide/themes.md)                                          | Seven, including light and colour-blind friendly ones                 | 0.9   |
 | [Output for scripts](scripts.md)                                   | JSON, one line, or your tmux status bar                               | 0.9   |
 
+From 0.13, `ztl` tells you when it has been updated: the first time it opens, press <kbd>?</kbd> for a link to this page.
+
 You can also use the mouse, zoom the map and the bars, travel to any date, and give each place its own working days.
 
 ## What Works Differently
