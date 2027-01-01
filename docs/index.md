@@ -54,3 +54,5 @@
 [![Terminal Trove Tool of The Week](assets/terminal-trove-tool-of-the-week.svg){ width="240" }](https://terminaltrove.com/zonetimeline-tui/)
 
 Terminal Trove's [Tool of The Week](https://terminaltrove.com/tool-of-the-week/) for 30 September 2026, and listed in [Awesome Ratatui](https://github.com/ratatui/awesome-ratatui).
+
+Also featured by [LinuxLinks](https://www.linuxlinks.com/zone-timeline-tui-compare-time-zones-working-hours), [Awesome TUI](https://awesometui.com/zonetimeline-tui) and [Orhun Parmaksız](https://bsky.app/profile/orhun.dev/post/3mxjybkfeqs2t), of the Ratatui team.
