@@ -37,6 +37,30 @@
     ./target/release/ztl
     ```
 
+## Upgrading
+
+=== "Homebrew"
+
+    ```console
+    brew update
+    brew trust --formula findyourexit/tap/ztl
+    brew upgrade ztl
+    ```
+
+    You only need `brew trust` once. Newer versions of Homebrew skip formulae from outside its own collection until you trust them, and a plain `brew upgrade` **doesn't always say so**. If `ztl --version` still shows an old version after upgrading, this is probably why.
+
+=== "crates.io"
+
+    ```console
+    cargo install --locked zonetimeline-tui
+    ```
+
+=== "Pre-built binaries"
+
+    Download the new archive from [GitHub Releases](https://github.com/findyourexit/zonetimeline-tui/releases) and replace the old program.
+
+[What's New](whats-new.md) covers what has changed since 0.4.
+
 ## First Steps
 
 Run `ztl`. With nothing set up yet, it shows `UTC`, your own time zone, New York and London.

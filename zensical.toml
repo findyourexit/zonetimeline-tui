@@ -11,6 +11,7 @@ copyright = "Copyright &copy; 2026-2027 Tom Larcher"
 nav = [
   { "Home" = "index.md" },
   { "Getting Started" = "getting-started.md" },
+  { "What's New" = "whats-new.md" },
   { "Guide" = [
     { "The Main Screen" = "guide/main-screen.md" },
     { "The Map" = "guide/map.md" },
