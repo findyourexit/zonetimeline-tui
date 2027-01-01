@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 use crate::cli::Cli;
 use crate::config_edit;
 use crate::core::model::{
-    BarColor, DEFAULT_STEP_MINUTES, LandColor, SessionConfig, SortMode, ViewMode,
+    BarColor, ClockFormat, DEFAULT_STEP_MINUTES, FULL_NIGHT_SHADE, LandColor, MapLabels,
+    SessionConfig, SortMode, ViewMode,
 };
 use crate::core::place::{COLORS, Place};
 use crate::core::timezones::parse_zone;
@@ -149,6 +150,14 @@ pub struct GeneralConfig {
     pub bar_color: Option<BarColor>,
     /// Colour of land that matches no place (`neutral` or `closest`).
     pub land_color: Option<LandColor>,
+    /// How times are written (`24h` or `12h`).
+    pub clock: Option<ClockFormat>,
+    /// What map labels say below the name (`time` or `zone`).
+    pub map_labels: Option<MapLabels>,
+    /// How strongly night darkens the map, in percent.
+    pub night_shade: Option<u8>,
+    /// Whether the overlap row is shown.
+    pub overlap_row: Option<bool>,
 }
 
 /// `[overlap]` section -- working hours for places without their own.
@@ -312,6 +321,13 @@ fn parse_config(raw: &str) -> Result<FileConfig> {
         && !(1..=MAX_STEP_MINUTES).contains(&step)
     {
         bail!("step_minutes must be between 1 and {MAX_STEP_MINUTES}");
+    }
+    if file
+        .general
+        .night_shade
+        .is_some_and(|shade| shade > FULL_NIGHT_SHADE)
+    {
+        bail!("night_shade must be between 0 and {FULL_NIGHT_SHADE}");
     }
     for place in file.home.iter().chain(&file.places) {
         parse_zone(&place.zone)?;
@@ -502,5 +518,9 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
         },
         bar_color: general.bar_color.unwrap_or_default(),
         land_color: general.land_color.unwrap_or_default(),
+        clock: general.clock.unwrap_or_default(),
+        map_labels: general.map_labels.unwrap_or_default(),
+        night_shade: general.night_shade.unwrap_or(FULL_NIGHT_SHADE),
+        overlap_row: general.overlap_row.unwrap_or(true),
     })
 }

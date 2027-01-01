@@ -10,18 +10,18 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 
 use super::{day_and_time, width};
-use crate::core::model::LandColor;
-use crate::core::timezones::{ZoneHandle, parse_zone};
+use crate::core::model::{FULL_NIGHT_SHADE, LandColor, MapLabels, ResolvedZone};
+use crate::core::timezones::{ZoneHandle, format_utc_offset_short, parse_zone};
 use crate::tui::map::locations::{Placement, ZoneLocation, locate, locate_place, wrap_lon};
 use crate::tui::map::solar::{self, SunPosition};
 use crate::tui::map::zone_grid::{COLUMNS, LAT_MAX, LAT_MIN, ROWS, ZoneGrid};
-use crate::tui::palette::{Capability, Palette, Role, mix, rgb};
+use crate::tui::palette::{Capability, FADED, Palette, Role, mix, rgb};
 use crate::tui::state::AppState;
 
 /// Columns per row at which the map is in proportion, with cells twice as tall as wide.
 const ASPECT: f64 = 360.0 / (LAT_MAX - LAT_MIN) * 2.0;
-/// Map rows from which places are labelled with their time as well as their name.
-const TIME_LABEL_ROWS: u16 = 18;
+/// Map rows from which labels have a second line, with the time or time zone.
+const DETAIL_LABEL_ROWS: u16 = 18;
 /// Map rows from which every place is named, not only the selected one.
 const NAME_LABEL_ROWS: u16 = 10;
 /// How much of its colour land keeps at night.
@@ -97,10 +97,12 @@ fn draw_land(
     let land = LandShape::sized(map.0.width, map.0.height);
     let colors = zone_colors(state);
     let theme = palette.theme();
+    let shade = f64::from(state.session.night_shade) / f64::from(FULL_NIGHT_SHADE);
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
             let (lat, lon) = map.point_at(x, y);
-            let daylight = solar::daylight(sun, lat, lon);
+            let night = 1.0 - solar::daylight(sun, lat, lon);
+            let daylight = 1.0 - night * shade;
             let here = map
                 .0
                 .contains(Position::new(x, y))
@@ -112,20 +114,24 @@ fn draw_land(
                 Capability::Truecolor => {
                     let sky = mix(theme.night, theme.day, daylight);
                     let (land, share) = match color {
-                        Some(LandMatch::Same(color)) => (theme.city(color), 1.0),
-                        Some(LandMatch::Closest(color)) => (theme.city(color), CLOSEST_LAND),
+                        Some(tint) if tint.exact => (theme.city(tint.color), 1.0),
+                        Some(tint) => (theme.city(tint.color), CLOSEST_LAND),
                         None => (theme.land, 1.0),
                     };
+                    let in_focus = !state.focus || color.is_some_and(|tint| tint.focused);
+                    let share = if in_focus { share } else { share * FADED };
                     let strength = share * (NIGHT_LAND + (1.0 - NIGHT_LAND) * daylight);
                     Style::new().fg(rgb(mix(sky, land, strength))).bg(rgb(sky))
                 }
                 Capability::Ansi16 | Capability::Monochrome => {
                     // Dimming means night here, so only an exact match is coloured.
                     let style = match color {
-                        Some(LandMatch::Same(color)) => palette.city(color),
+                        Some(tint) if tint.exact && (tint.focused || !state.focus) => {
+                            palette.city(tint.color)
+                        }
                         _ => palette.style(Role::Muted),
                     };
-                    if daylight < 0.5 {
+                    if shade > 0.0 && night > 0.5 {
                         style.add_modifier(Modifier::DIM)
                     } else {
                         style.remove_modifier(Modifier::DIM)
@@ -141,29 +147,33 @@ fn draw_land(
 
 /// The place whose colour a piece of land takes.
 #[derive(Clone, Copy)]
-enum LandMatch {
-    /// Clocks show the same time there.
-    Same(u8),
-    /// None shows the same time, and this one is closest.
-    Closest(u8),
+struct Tint {
+    color: u8,
+    /// Clocks show the same time there. Otherwise this is only the closest place.
+    exact: bool,
+    /// It is the place that has the focus.
+    focused: bool,
 }
 
 /// The place to colour each of the grid's zones by, or `None` to leave it neutral.
 ///
-/// Among places at the same time, the one in the very same zone wins, then the nearest.
-fn zone_colors(state: &AppState) -> Vec<Option<LandMatch>> {
+/// Among places at the same time, the one in focus wins, then the one in the very
+/// same zone, then the nearest.
+fn zone_colors(state: &AppState) -> Vec<Option<Tint>> {
     const DAY: i32 = 24 * 60 * 60;
     let instant = state.instant();
     let places: Vec<_> = state
         .model
         .zones
         .iter()
-        .map(|zone| {
+        .enumerate()
+        .map(|(index, zone)| {
             (
                 zone.handle.name(),
                 zone.handle.utc_offset_seconds(instant),
                 locate_place(zone, instant),
                 zone.color(),
+                state.focus && index == state.selected_index(),
             )
         })
         .collect();
@@ -171,25 +181,26 @@ fn zone_colors(state: &AppState) -> Vec<Option<LandMatch>> {
         .iter()
         .map(|(handle, location)| {
             let offset = handle.utc_offset_seconds(instant);
-            let (_, (theirs, color)) = places
+            let (_, tint) = places
                 .iter()
-                .map(|(name, theirs, position, color)| {
+                .map(|(name, theirs, position, color, focused)| {
                     // Clocks go round, so 23 hours apart is as close as one.
                     let gap = (theirs - offset).rem_euclid(DAY);
+                    let tint = Tint {
+                        color: *color,
+                        exact: *theirs == offset,
+                        focused: *focused,
+                    };
                     let rank = (
-                        *theirs != offset,
+                        !tint.exact,
                         gap.min(DAY - gap),
+                        !focused,
                         *name != handle.name(),
                     );
-                    ((rank, distance(position, location)), (*theirs, *color))
+                    ((rank, distance(position, location)), tint)
                 })
                 .min_by(|((a, a_far), _), ((b, b_far), _)| a.cmp(b).then(a_far.total_cmp(b_far)))?;
-            if theirs == offset {
-                Some(LandMatch::Same(color))
-            } else {
-                (state.session.land_color == LandColor::Closest)
-                    .then_some(LandMatch::Closest(color))
-            }
+            (tint.exact || state.session.land_color == LandColor::Closest).then_some(tint)
         })
         .collect()
 }
@@ -292,6 +303,21 @@ fn braille(dots: u8) -> char {
     char::from_u32(0x2800 + u32::from(dots)).unwrap_or(' ')
 }
 
+/// The second line of a label: the local time, or the time zone.
+fn label_detail(state: &AppState, zone: &ResolvedZone) -> String {
+    match state.session.map_labels {
+        MapLabels::Time => day_and_time(state, &zone.handle),
+        MapLabels::Zone => {
+            let instant = state.instant();
+            let offset = format_utc_offset_short(zone.handle.utc_offset_seconds(instant));
+            match zone.handle.abbreviation(instant) {
+                Some(name) if name != "UTC" => format!("{name} {offset}"),
+                _ => offset,
+            }
+        }
+    }
+}
+
 /// Draw a dot for every place, and labels where they fit without overlapping.
 fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, palette: &Palette) {
     let instant = state.instant();
@@ -317,10 +343,10 @@ fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, 
         if rows < NAME_LABEL_ROWS && !selected {
             continue;
         }
-        let time = day_and_time(state, &zone.handle);
+        let detail = label_detail(state, zone);
         let mut lines = vec![zone.label.as_str()];
-        if rows >= TIME_LABEL_ROWS {
-            lines.push(&time);
+        if rows >= DETAIL_LABEL_ROWS && detail != zone.label {
+            lines.push(&detail);
         }
         let spot = loop {
             match label_spot(area, *cell, &lines, &taken) {
@@ -336,15 +362,21 @@ fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, 
         for position in spot.positions() {
             buffer[position].set_char(' ');
         }
-        let mut name = palette.city(zone.color()).add_modifier(Modifier::BOLD);
+        let faded = state.focus && !selected;
+        let mut name = if faded {
+            palette.faded_city(zone.color())
+        } else {
+            palette.city(zone.color()).add_modifier(Modifier::BOLD)
+        };
         if *selected {
             name = name.add_modifier(Modifier::UNDERLINED);
         }
-        let detail = match palette.capability() {
+        let small = match palette.capability() {
+            _ if faded => palette.style(Role::Muted),
             Capability::Truecolor => Style::new().fg(Color::Rgb(0xb8, 0xc0, 0xd4)),
             Capability::Ansi16 | Capability::Monochrome => Style::new(),
         };
-        for (y, (line, style)) in (spot.y..).zip(lines.iter().zip([name, detail])) {
+        for (y, (line, style)) in (spot.y..).zip(lines.iter().zip([name, small])) {
             draw_text(buffer, spot.x + 1, y, line, style);
         }
     }
@@ -355,7 +387,11 @@ fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, 
             Placement::Geographic => "●",
             Placement::Offset => "○",
         };
-        let style = palette.city(zone.color()).add_modifier(Modifier::BOLD);
+        let style = if state.focus && !selected {
+            palette.faded_city(zone.color())
+        } else {
+            palette.city(zone.color()).add_modifier(Modifier::BOLD)
+        };
         draw_text(buffer, *x, *y, glyph, style);
     }
 }

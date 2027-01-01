@@ -10,10 +10,11 @@ use anyhow::{Result, anyhow, bail};
 use jiff::civil::Weekday;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::config::Store;
+use crate::config::{GeneralConfig, Store};
 use crate::core::goto::parse_goto;
 use crate::core::model::{
-    ComparisonModel, ResolvedZone, SessionConfig, SortMode, ViewMode, compute_display_order,
+    ComparisonModel, FULL_NIGHT_SHADE, MapLabels, ResolvedZone, SessionConfig, SortMode, ViewMode,
+    compute_display_order,
 };
 use crate::core::place::{Place, split_name};
 use crate::core::timezones::{ZoneHandle, parse_zone};
@@ -24,6 +25,8 @@ use crate::tui::forms::{Modal, Pane, TIME_SLOTS, matches, time_slot_index_for_ti
 const MOVE_NEEDS_MANUAL_SORT: &str = "Places only move in Manual sort (press o to change)";
 /// Shown when an edit is not saved because the list came from the command line.
 const SESSION_ONLY: &str = "Not saved: these places are for this session (press s to keep them)";
+/// How much one press changes the night shading, in percent.
+const NIGHT_SHADE_STEP: u8 = 25;
 
 /// Central application state for the TUI session.
 #[derive(Debug, Clone)]
@@ -35,7 +38,11 @@ pub struct AppState {
     pub pinned: Option<Timestamp>,
     /// Selected row, as an index into `display_order`.
     pub selected_zone: usize,
+    /// Fade every place but the selected one.
+    pub focus: bool,
     pub show_help: bool,
+    /// Page of help on screen, counted on past the last one; drawing wraps it.
+    pub help_page: usize,
     pub status: Option<String>,
     pub modal: Option<Modal>,
     /// Row order on screen, as indices into `model.zones`.
@@ -58,7 +65,9 @@ impl AppState {
             model,
             now_utc,
             selected_zone: 0,
+            focus: false,
             show_help: false,
+            help_page: 0,
             status: None,
             modal: None,
             display_order,
@@ -109,6 +118,61 @@ impl AppState {
     pub fn cycle_view(&mut self) {
         self.view = self.view.next();
         self.status = None;
+    }
+
+    /// Fade every place but the selected one, or stop doing so.
+    pub fn toggle_focus(&mut self) {
+        self.focus = !self.focus;
+        self.status = None;
+    }
+
+    /// Open the help overlay at its first page.
+    pub fn open_help(&mut self) {
+        self.show_help = true;
+        self.help_page = 0;
+    }
+
+    /// Switch between the 24-hour and 12-hour clock.
+    pub fn toggle_clock(&mut self) {
+        let clock = self.session.clock.toggled();
+        self.session.clock = clock;
+        self.status = None;
+        self.keep_setting(|general| general.clock = Some(clock));
+    }
+
+    /// Switch map labels between the local time and the time zone.
+    pub fn toggle_map_labels(&mut self) {
+        let (labels, message) = match self.session.map_labels {
+            MapLabels::Time => (MapLabels::Zone, "Map labels: time zone"),
+            MapLabels::Zone => (MapLabels::Time, "Map labels: local time"),
+        };
+        self.session.map_labels = labels;
+        self.status = Some(message.to_string());
+        self.keep_setting(|general| general.map_labels = Some(labels));
+    }
+
+    /// Make the night side of the map a step darker, going from full back to none.
+    pub fn cycle_night_shade(&mut self) {
+        let shade = if self.session.night_shade >= FULL_NIGHT_SHADE {
+            0
+        } else {
+            (self.session.night_shade / NIGHT_SHADE_STEP + 1) * NIGHT_SHADE_STEP
+        };
+        self.session.night_shade = shade;
+        self.status = Some(match shade {
+            0 => "Night shading: off".to_string(),
+            shade => format!("Night shading: {shade}%"),
+        });
+        self.keep_setting(|general| general.night_shade = Some(shade));
+    }
+
+    /// Show or hide the overlap row.
+    pub fn toggle_overlap_row(&mut self) {
+        let shown = !self.session.overlap_row;
+        self.session.overlap_row = shown;
+        let word = if shown { "shown" } else { "hidden" };
+        self.status = Some(format!("Overlap row: {word}"));
+        self.keep_setting(|general| general.overlap_row = Some(shown));
     }
 
     /// Look at `pinned`, or return to the live clock.
@@ -176,12 +240,14 @@ impl AppState {
     /// Select the row above.
     pub fn focus_up(&mut self) {
         self.selected_zone = self.selected_zone.saturating_sub(1);
+        self.status = None;
     }
 
     /// Select the row below.
     pub fn focus_down(&mut self) {
         let last = self.display_order.len().saturating_sub(1);
         self.selected_zone = (self.selected_zone + 1).min(last);
+        self.status = None;
     }
 
     /// Advance to the next sort mode, keeping the same place selected.
@@ -536,8 +602,18 @@ impl AppState {
         }
     }
 
+    /// Save a display setting. Unlike [`autosave`](Self::autosave) this leaves the
+    /// places alone, so it also applies when they came from the command line.
+    fn keep_setting(&mut self, change: impl FnOnce(&mut GeneralConfig)) {
+        if let Some(store) = &mut self.store
+            && let Err(error) = store.update(|file| change(&mut file.general))
+        {
+            self.status = Some(format!("{error:#}"));
+        }
+    }
+
     /// Index of the selected place in `session.places` and `model.zones`.
-    fn selected_index(&self) -> usize {
+    pub fn selected_index(&self) -> usize {
         self.display_order
             .get(self.selected_zone)
             .copied()

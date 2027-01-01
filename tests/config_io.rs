@@ -9,7 +9,9 @@ use zonetimeline_tui::config::{
     CONFIG_VERSION, ConfigRoots, ConfigSource, FileConfig, Store, load_file_config, locate_config,
     merge_with_cli, reset_config,
 };
-use zonetimeline_tui::core::model::{BarColor, LandColor, SessionConfig, SortMode, ViewMode};
+use zonetimeline_tui::core::model::{
+    BarColor, ClockFormat, LandColor, MapLabels, SessionConfig, SortMode, ViewMode,
+};
 use zonetimeline_tui::core::place::Place;
 
 /// A config a 0.4 user would have: every old key, a custom order, and UTC.
@@ -253,6 +255,8 @@ fn bad_values_are_reported_with_the_file_name() {
         ),
         ("version = 2\n[home]\nzone = \"Nowhere\"\n", "Nowhere"),
         ("version = 2\n[general]\nstep_minutes = 0\n", "step_minutes"),
+        ("version = 2\n[general]\nnight_shade = 101\n", "night_shade"),
+        ("version = 2\n[general]\nclock = \"13h\"\n", "13h"),
     ] {
         let error = format!("{:#}", load(text).unwrap_err());
         assert!(error.contains("failed to parse config file"), "{error}");
@@ -569,6 +573,16 @@ fn views_and_colours_are_read_from_the_config() {
         general("bar_color = \"status\"").bar_color,
         BarColor::Status
     );
+
+    let shown =
+        general("clock = \"12h\"\nmap_labels = \"zone\"\nnight_shade = 30\noverlap_row = false");
+    assert_eq!(shown.clock, ClockFormat::H12);
+    assert_eq!(shown.map_labels, MapLabels::Zone);
+    assert_eq!((shown.night_shade, shown.overlap_row), (30, false));
+    let default = general("");
+    assert_eq!(default.clock, ClockFormat::H24);
+    assert_eq!(default.map_labels, MapLabels::Time);
+    assert_eq!((default.night_shade, default.overlap_row), (100, true));
 
     let color = |number: u8| {
         load(&format!(

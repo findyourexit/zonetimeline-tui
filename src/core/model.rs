@@ -117,6 +117,78 @@ pub enum LandColor {
     Closest,
 }
 
+/// How times of day are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ClockFormat {
+    /// `15:30` (default).
+    #[default]
+    #[serde(rename = "24h")]
+    H24,
+    /// `3:30pm`.
+    #[serde(rename = "12h")]
+    H12,
+}
+
+impl ClockFormat {
+    /// The other format.
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::H24 => Self::H12,
+            Self::H12 => Self::H24,
+        }
+    }
+
+    /// Write a time of day to the minute.
+    pub fn time(self, time: Time) -> String {
+        let format = match self {
+            Self::H24 => "%H:%M",
+            Self::H12 => "%-I:%M%P",
+        };
+        time.strftime(format).to_string()
+    }
+
+    /// Columns taken by the longest result of [`time`](Self::time).
+    pub fn time_width(self) -> u16 {
+        match self {
+            Self::H24 => 5,
+            Self::H12 => 7,
+        }
+    }
+
+    /// Write a whole hour, for an axis: `15` or `3p`.
+    pub fn hour(self, hour: i8) -> String {
+        match self {
+            Self::H24 => format!("{hour:02}"),
+            Self::H12 => {
+                let half = if hour < 12 { 'a' } else { 'p' };
+                format!("{}{half}", (hour + 11) % 12 + 1)
+            }
+        }
+    }
+
+    /// Columns taken by the longest result of [`hour`](Self::hour).
+    pub fn hour_width(self) -> u16 {
+        match self {
+            Self::H24 => 2,
+            Self::H12 => 3,
+        }
+    }
+}
+
+/// What a label on the map says below the name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MapLabels {
+    /// The local time (default).
+    #[default]
+    Time,
+    /// The time zone and its offset from UTC.
+    Zone,
+}
+
+/// Night shading at full strength, in percent.
+pub const FULL_NIGHT_SHADE: u8 = 100;
+
 /// Everything that defines a session: the places being compared and how to show
 /// them. Built from the config file and command line, then edited by the TUI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +221,14 @@ pub struct SessionConfig {
     pub bar_color: BarColor,
     /// How to colour land that matches no place.
     pub land_color: LandColor,
+    /// How times of day are written.
+    pub clock: ClockFormat,
+    /// What map labels say below the name.
+    pub map_labels: MapLabels,
+    /// How strongly night darkens the map, from 0 to [`FULL_NIGHT_SHADE`].
+    pub night_shade: u8,
+    /// Show the overlap row below the places.
+    pub overlap_row: bool,
 }
 
 impl Default for SessionConfig {
@@ -168,6 +248,10 @@ impl Default for SessionConfig {
             default_view: ViewMode::default(),
             bar_color: BarColor::default(),
             land_color: LandColor::default(),
+            clock: ClockFormat::default(),
+            map_labels: MapLabels::default(),
+            night_shade: FULL_NIGHT_SHADE,
+            overlap_row: true,
         }
     }
 }

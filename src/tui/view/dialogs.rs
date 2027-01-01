@@ -12,16 +12,17 @@ use ratatui::widgets::{
 
 use super::fit;
 use crate::core::cities::Candidate;
+use crate::core::model::ClockFormat;
 use crate::core::windows::{WEEK, Weekdays, day_name};
 use crate::tui::forms::{CandidateText, Modal, describe};
 use crate::tui::palette::{Palette, Role};
 use crate::tui::state::AppState;
 
-pub(super) fn render_help(buffer: &mut Buffer, area: Rect, palette: &Palette) {
+pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
     let key_style = palette.style(Role::KeyHint);
     let desc_style = palette.style(Role::Label);
 
-    let sections: [(&str, &[(&str, &str)]); 3] = [
+    let sections: [(&str, &[(&str, &str)]); 4] = [
         (
             "Time",
             &[
@@ -30,12 +31,14 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, palette: &Palette) {
                 ("PgUp / PgDn", "One day"),
                 ("g", "Go to a time or date"),
                 ("n", "Back to now"),
+                ("t", "12-hour or 24-hour clock"),
             ],
         ),
         (
             "Places",
             &[
                 ("\u{2191}/\u{2193}  j/k", "Select"),
+                ("Enter", "Focus: fade the other places"),
                 ("a / x", "Add / remove"),
                 ("e", "Edit working hours and days"),
                 ("*", "Set or clear home"),
@@ -44,12 +47,17 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, palette: &Palette) {
             ],
         ),
         (
-            "General",
+            "Display",
             &[
                 ("m", "Map and table / map / table"),
-                ("s", "Keep this list and view"),
-                ("q", "Quit"),
+                ("L", "Map labels: time or time zone"),
+                ("N", "Night shading on the map"),
+                ("O", "Show or hide the overlap row"),
             ],
+        ),
+        (
+            "General",
+            &[("s", "Keep this list and view"), ("q", "Quit")],
         ),
     ];
     let mut lines: Vec<Line> = Vec::new();
@@ -69,11 +77,21 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, palette: &Palette) {
         }
     }
 
-    if lines.len() + 4 > usize::from(area.height) {
+    // Rows left inside the border, with a row clear above and below it.
+    let room = usize::from(area.height.saturating_sub(4)).max(1);
+    if lines.len() > room {
         // Only the keys themselves, without headings or gaps.
         lines.retain(|line| line.spans.len() > 1);
     }
-    let content_height = lines.len() as u16 + 2; // +2 for borders
+    let content_height = lines.len().min(room) as u16 + 2; // +2 for borders
+    let pages = lines.len().div_ceil(room);
+    let page = state.help_page % pages;
+    let hint = if pages > 1 {
+        format!(" {}/{pages}  Space more  Esc close ", page + 1)
+    } else {
+        " Esc or ? to close ".to_string()
+    };
+    let lines: Vec<Line> = lines.into_iter().skip(page * room).take(room).collect();
     let popup = centered_rect(area, 48, content_height);
     Clear.render(popup, buffer);
     Paragraph::new(lines)
@@ -81,11 +99,7 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, palette: &Palette) {
             Block::bordered()
                 .title(Span::styled(" Help ", palette.style(Role::Heading)))
                 .title_bottom(
-                    Line::from(Span::styled(
-                        " Esc or ? to close ",
-                        palette.style(Role::Muted),
-                    ))
-                    .right_aligned(),
+                    Line::from(Span::styled(hint, palette.style(Role::Muted))).right_aligned(),
                 ),
         )
         .render(popup, buffer);
@@ -108,6 +122,7 @@ pub(super) fn render_modal(buffer: &mut Buffer, area: Rect, state: &AppState, pa
             input,
             results,
             state.now_utc,
+            state.session.clock,
             *selected,
             *scroll_offset,
             palette,
@@ -197,6 +212,7 @@ fn render_edit_window(
 ) {
     use crate::tui::forms::{Pane, TIME_SLOTS, format_time_slot};
 
+    let clock = state.session.clock;
     let popup_width: u16 = 60;
     let list_visible_rows: u16 = 7;
     // height: 1 top border + 1 blank + list_visible_rows + 1 blank + 1 summary + 1 days + 1 hints + 1 bottom border
@@ -281,7 +297,8 @@ fn render_edit_window(
 
         // Draw list items
         for (vis_row, slot_idx) in (scroll_off..total_slots).take(list_height).enumerate() {
-            let time_str = format_time_slot(slot_idx);
+            let time_width = usize::from(clock.time_width());
+            let time_str = format!("{:>time_width$}", format_time_slot(slot_idx, clock));
             let is_sel = slot_idx == selected;
             let prefix = if is_sel { "\u{25b8} " } else { "  " };
             let text = format!("{prefix}{time_str}");
@@ -360,8 +377,8 @@ fn render_edit_window(
 
         let summary = format!(
             "Window: {} \u{2014} {}  ({}h {}m){}",
-            format_time_slot(start_selected),
-            format_time_slot(end_selected),
+            format_time_slot(start_selected, clock),
+            format_time_slot(end_selected, clock),
             dur_h,
             dur_m,
             overnight,
@@ -418,6 +435,7 @@ fn render_add_zone_picker(
     input: &str,
     results: &[Candidate],
     now_utc: Timestamp,
+    clock: ClockFormat,
     selected: usize,
     mut scroll_offset: usize,
     palette: &Palette,
@@ -485,7 +503,7 @@ fn render_add_zone_picker(
         };
 
         let prefix = if is_selected { "▸ " } else { "  " };
-        let CandidateText { name, detail, time } = describe(&results[list_index], now_utc);
+        let CandidateText { name, detail, time } = describe(&results[list_index], now_utc, clock);
         // The time keeps its column; the name comes next, then where it is.
         let width = inner.width as usize;
         let text_width = width.saturating_sub(prefix.chars().count() + time.chars().count() + 1);

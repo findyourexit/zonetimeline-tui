@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use jiff::civil::time;
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
-use ratatui::style::Color;
-use zonetimeline_tui::core::model::{BarColor, LandColor, ViewMode};
+use ratatui::style::{Color, Modifier};
+use zonetimeline_tui::core::model::{BarColor, ClockFormat, LandColor, MapLabels, ViewMode};
 use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::tui::palette::{Capability, Palette, Role, rgb};
 use zonetimeline_tui::tui::state::AppState;
@@ -101,7 +101,14 @@ fn every_size_view_and_palette_renders() {
         crowded.add_place(Place::new(zone)).unwrap();
     }
     let alone = support::state_at(support::session_with(&["UTC"]), support::fixed_now());
-    for mut state in [crowded, alone] {
+    let mut twelve_hour = crowded.clone();
+    twelve_hour.toggle_clock();
+    twelve_hour.toggle_focus();
+    twelve_hour.toggle_overlap_row();
+    twelve_hour.toggle_map_labels();
+    twelve_hour.open_help();
+    twelve_hour.help_page = 7;
+    for mut state in [crowded, alone, twelve_hour] {
         for view in VIEWS {
             state.view = view;
             for w in [1, 24, 41, 75, 76, 200] {
@@ -379,11 +386,197 @@ fn monochrome_uses_no_colour() {
 #[test]
 fn help_lists_every_key_even_in_a_short_window() {
     let mut state = world_state();
-    state.show_help = true;
-    for (w, h) in [(120, 40), (80, 24), (60, 18)] {
-        let screen = text(&state, w, h);
-        for entry in ["Earlier / later", "Set or clear home", "Quit"] {
-            assert!(screen.contains(entry), "{entry:?} at {w}x{h}");
+    for (w, h) in [(120, 40), (80, 24), (60, 18), (60, 10)] {
+        state.open_help();
+        let mut screens = text(&state, w, h);
+        for _ in 0..3 {
+            state.help_page += 1;
+            screens += &text(&state, w, h);
         }
+        for entry in [
+            "Earlier / later",
+            "Set or clear home",
+            "Night shading",
+            "Quit",
+        ] {
+            assert!(screens.contains(entry), "{entry:?} at {w}x{h}");
+        }
+    }
+}
+
+#[test]
+fn help_pages_wrap_round() {
+    let mut state = world_state();
+    state.open_help();
+    let first = text(&state, 60, 18);
+    assert!(first.contains("1/2"));
+    state.help_page = 1;
+    assert!(text(&state, 60, 18).contains("2/2"));
+    state.help_page = 2;
+    assert_eq!(text(&state, 60, 18), first);
+}
+
+#[test]
+fn the_12_hour_clock_applies_everywhere() {
+    let mut state = world_state(); // pinned to 12:00 UTC
+    state.toggle_clock();
+    let screen = text(&state, 120, 40);
+    for time in [
+        " 12:00pm UTC",
+        "Wed  5:00am",
+        "Wed 11:00pm",
+        "3:00pm–4:00pm",
+        " 3p",
+    ] {
+        assert!(screen.contains(time), "{time:?} in\n{screen}");
+    }
+    assert!(!screen.contains("23:00") && !screen.contains("15:00"));
+
+    state.shift_hours(2); // past midnight in Sydney
+    assert!(text(&state, 60, 16).contains(" 1:00am +1"));
+
+    state.open_edit_window();
+    let editor = text(&state, 120, 40);
+    assert!(editor.contains("Window: 9:00am — 5:00pm"), "{editor}");
+    state.cancel_modal();
+    state.open_add_zone();
+    "Tokyo".chars().for_each(|ch| state.push_modal_char(ch));
+    assert!(text(&state, 120, 40).contains("9:30pm  UTC+9"));
+}
+
+#[test]
+fn twelve_hour_labels_start_the_day_and_the_afternoon_at_12() {
+    let hours = [0, 1, 11, 12, 13, 23].map(|hour| ClockFormat::H12.hour(hour));
+    assert_eq!(hours, ["12a", "1a", "11a", "12p", "1p", "11p"]);
+}
+
+#[test]
+fn map_labels_show_the_time_or_the_time_zone() {
+    let mut state = support::state_at(
+        support::session_with(&["America/New_York", "Asia/Dubai", "UTC+5:30", "UTC"]),
+        support::fixed_now(),
+    );
+    state.view = ViewMode::Map;
+    assert!(text(&state, 120, 30).contains("08:30"));
+    state.session.map_labels = MapLabels::Zone;
+    let screen = text(&state, 120, 30);
+    for zone in ["EDT UTC-4", "UTC+4", "UTC+0"] {
+        assert!(screen.contains(zone), "{zone:?} in\n{screen}");
+    }
+    // A place named after its offset doesn't say it twice.
+    assert_eq!(screen.matches("UTC+5:30").count(), 1, "{screen}");
+}
+
+#[test]
+fn night_shading_can_be_turned_down_and_off() {
+    let mut state = world_state();
+    state.view = ViewMode::Map;
+    let darkest = |shade: u8, state: &mut AppState| {
+        state.session.night_shade = shade;
+        let buffer = draw(state, 120, 30, Capability::Truecolor);
+        // Row 0 is the top bar; the last two lines are text.
+        let map = &buffer.content[120..120 * 28];
+        let blue = |cell: &Cell| match cell.bg {
+            Color::Rgb(_, _, blue) => blue,
+            other => panic!("unshaded map cell {other}"),
+        };
+        map.iter().map(blue).min().unwrap()
+    };
+    let levels = [100, 50, 0].map(|shade| darkest(shade, &mut state));
+    assert!(levels.is_sorted() && levels[0] < levels[1], "{levels:?}");
+    assert_eq!(levels[2], 0x33, "the same as by day");
+
+    let dimmed = |state: &AppState| {
+        draw(state, 120, 30, Capability::Ansi16)
+            .content
+            .iter()
+            .any(|cell| is_land(cell) && cell.modifier.contains(Modifier::DIM))
+    };
+    assert!(!dimmed(&state));
+    state.session.night_shade = 25;
+    assert!(dimmed(&state), "any shading marks the night in 16 colours");
+}
+
+#[test]
+fn hiding_the_overlap_row_gives_its_space_back() {
+    let mut state = world_state();
+    state.view = ViewMode::Table;
+    for (w, h) in [(120, 40), (60, 16)] {
+        state.session.overlap_row = true;
+        let shown = text(&state, w, h);
+        state.session.overlap_row = false;
+        let hidden = text(&state, w, h);
+        assert!(shown.contains("Overlap") && !hidden.contains("Overlap"));
+        let best = |screen: &str| screen.lines().position(|line| line.contains(" Best "));
+        assert_eq!(best(&hidden).unwrap() + 1, best(&shown).unwrap(), "{w}x{h}");
+    }
+}
+
+#[test]
+fn focus_leaves_only_the_selected_place_at_full_strength() {
+    let mut state = world_state();
+    let palette = Palette::new(Capability::Truecolor);
+    let colors = |state: &AppState| -> BTreeSet<String> {
+        draw(state, 120, 40, Capability::Truecolor)
+            .content
+            .iter()
+            .flat_map(|cell| [cell.fg.to_string(), cell.bg.to_string()])
+            .collect()
+    };
+    let full = |index: usize| {
+        let color = state.session.places[index].color.unwrap();
+        rgb(palette.theme().city(color)).to_string()
+    };
+    let all: Vec<_> = (0..6).map(full).collect();
+    assert!(all.iter().all(|color| colors(&state).contains(color)));
+
+    state.toggle_focus();
+    for row in [0, 3] {
+        state.selected_zone = row;
+        let drawn = colors(&state);
+        let strong: Vec<_> = (0..6).filter(|&i| drawn.contains(&all[i])).collect();
+        assert_eq!(
+            strong,
+            [state.selected_index()],
+            "focus follows the selection"
+        );
+    }
+    state.toggle_focus();
+    assert!(all.iter().all(|color| colors(&state).contains(color)));
+}
+
+#[test]
+fn land_at_the_same_time_belongs_to_the_place_in_focus() {
+    // Both on UTC+2 in April, so they share their land.
+    let mut state = support::state_at(
+        support::session_with(&["Europe/Berlin", "Europe/Madrid"]),
+        support::fixed_now(),
+    );
+    assert_eq!(land_colors(&state).len(), 3);
+    state.toggle_focus();
+    assert_eq!(land_colors(&state).len(), 2, "one place, and neutral");
+}
+
+#[test]
+fn focus_shows_without_24_bit_colour() {
+    let mut state = world_state();
+    for capability in [Capability::Ansi16, Capability::Monochrome] {
+        let name = |state: &AppState, name: &str| {
+            let buffer = draw(state, 120, 40, capability);
+            let (y, line) = rows(&buffer)
+                .into_iter()
+                .enumerate()
+                .skip(20)
+                .find(|(_, line)| line.contains(name))
+                .unwrap();
+            let x = line[..line.find(name).unwrap()].chars().count();
+            buffer[(x as u16, y as u16)]
+                .modifier
+                .contains(Modifier::DIM)
+        };
+        state.focus = false;
+        assert!(!name(&state, "Sydney"));
+        state.focus = true;
+        assert!(name(&state, "Sydney") && !name(&state, "Los Angeles"));
     }
 }

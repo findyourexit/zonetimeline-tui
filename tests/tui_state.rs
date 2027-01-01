@@ -6,7 +6,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use tempfile::tempdir;
 use zonetimeline_tui::config::{ConfigSource, FileConfig, Store, load_file_config};
-use zonetimeline_tui::core::model::{ComparisonModel, SortMode};
+use zonetimeline_tui::core::model::{ClockFormat, ComparisonModel, MapLabels, SortMode};
 use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::tui::state::AppState;
 use zonetimeline_tui::tui::view::render_to_buffer;
@@ -1193,6 +1193,53 @@ fn an_unreadable_config_is_never_overwritten() {
         std::fs::read_to_string(&path).unwrap(),
         "[[places]\nzone = "
     );
+}
+
+#[test]
+fn display_settings_are_saved_without_the_places() {
+    let dir = tempdir().unwrap();
+    for session_only in [false, true] {
+        let path = dir.path().join(format!("{session_only}.toml"));
+        let mut state = stored_state(&path, session_only);
+        state.toggle_focus();
+        assert!(!path.exists(), "focus is not a setting");
+
+        state.toggle_clock();
+        state.toggle_map_labels();
+        state.cycle_night_shade();
+        state.toggle_overlap_row();
+        let saved = load(&path);
+        assert_eq!(saved.general.clock, Some(ClockFormat::H12));
+        assert_eq!(saved.general.map_labels, Some(MapLabels::Zone));
+        assert_eq!(saved.general.night_shade, Some(0));
+        assert_eq!(saved.general.overlap_row, Some(false));
+        assert!(saved.places.is_empty(), "places given for this session");
+        assert_eq!(saved.general.sort_mode, None);
+    }
+}
+
+#[test]
+fn night_shading_steps_up_from_wherever_it_is() {
+    let mut state = fixture_state();
+    let mut next = |from: u8| {
+        state.session.night_shade = from;
+        state.cycle_night_shade();
+        state.session.night_shade
+    };
+    assert_eq!(
+        [100, 0, 25, 50, 75, 30, 99].map(&mut next),
+        [0, 25, 50, 75, 100, 50, 100]
+    );
+    assert_eq!(state.status.as_deref(), Some("Night shading: 100%"));
+}
+
+#[test]
+fn a_message_goes_when_the_selection_moves() {
+    let mut state = fixture_state();
+    state.toggle_overlap_row();
+    assert!(state.status.is_some());
+    state.focus_down();
+    assert_eq!(state.status, None);
 }
 
 #[test]

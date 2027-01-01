@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A warning when the gap between a place and home is about to change because of a clock change.
 - **Small windows.** The screen turns compact instead of asking for 80×24, and works down to 24×4.
 - `bar_color = "status"` keeps the green, amber and grey bars. `land_color = "closest"` colours all land by the place closest in time.
+- **Focus.** <kbd>Enter</kbd> fades every place but the selected one, and colours only the land that shares its time.
+- <kbd>t</kbd> switches to a 12-hour clock.
+- <kbd>L</kbd> switches map labels between the local time and the time zone, <kbd>N</kbd> sets how dark the night side is, and <kbd>O</kbd> hides the overlap row.
+- The help turns into pages when the window is too short for it.
 
 ### Changed
 

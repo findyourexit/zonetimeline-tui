@@ -123,8 +123,13 @@ Press <kbd>m</kbd> to switch between the map and table together, the map alone, 
 </p>
 
 - Land has the colour of one of your places when **clocks there show the same time**, following real time zone borders. Other land is grey, or set `land_color = "closest"` to give it a dimmed colour from the place closest in time.
-- The night side is darker, and moves as you move through time.
+- The night side is darker, and moves as you move through time. Press <kbd>N</kbd> to change how dark it is, from off to 100%.
+- Labels show the local time. Press <kbd>L</kbd> for the time zone and its offset instead.
 - The selected place is `◉`. Places with no real location, such as `UTC+5:30`, are a hollow `○` on the equator.
+
+### Focus
+
+Press <kbd>Enter</kbd> to focus on the selected place: the others fade on the map and in the table, and land is coloured only where clocks show the same time as it. The focus follows as you select other places. Press <kbd>Enter</kbd> again or <kbd>Esc</kbd> to leave it.
 
 ### Small Windows and Limited Colour
 
@@ -152,20 +157,23 @@ The list covers cities of 50,000 people or more, plus capitals. For anywhere sma
 | <kbd>g</kbd>                                                    | Go to a time or date        |
 | <kbd>n</kbd>                                                    | Back to now                 |
 | <kbd>Up</kbd> / <kbd>Down</kbd>, <kbd>j</kbd> / <kbd>k</kbd>    | Select a place              |
+| <kbd>Enter</kbd>                                                | Focus on a place, or stop   |
 | <kbd>*</kbd>                                                    | Set or clear home           |
 | <kbd>m</kbd>                                                    | Map and table, map, table   |
+| <kbd>t</kbd>                                                    | 12-hour or 24-hour clock    |
+| <kbd>L</kbd>                                                    | Map labels: time or zone    |
+| <kbd>N</kbd>                                                    | Night shading on the map    |
+| <kbd>O</kbd>                                                    | Show or hide overlap row    |
 | <kbd>a</kbd>                                                    | Add a city or time zone     |
 | <kbd>x</kbd>                                                    | Remove zone                 |
 | <kbd>J</kbd> / <kbd>K</kbd>                                     | Reorder (Manual sort)       |
 | <kbd>e</kbd>                                                    | Edit working hours and days |
 | <kbd>o</kbd>                                                    | Cycle sort mode             |
-| <kbd>Enter</kbd>                                                | Submit modal input          |
-| <kbd>Esc</kbd>                                                  | Cancel modal input          |
-| <kbd>Tab</kbd>                                                  | Switch pane (in edit modal) |
-| <kbd>1</kbd> to <kbd>7</kbd>                                    | Toggle a day (edit modal)   |
 | <kbd>s</kbd>                                                    | Keep this list and view     |
 | <kbd>?</kbd>                                                    | Help                        |
 | <kbd>q</kbd>                                                    | Quit                        |
+
+In a dialog, <kbd>Enter</kbd> accepts and <kbd>Esc</kbd> cancels. When editing working hours, <kbd>Tab</kbd> switches between start and end, and <kbd>1</kbd> to <kbd>7</kbd> turn days on and off. In a short window, <kbd>Space</kbd> turns the pages of the help.
 
 ## Configuration
 
@@ -176,7 +184,7 @@ Config discovery is asymmetric by design:
 - Reads check the new config first, then fall back to the legacy path.
 - Writes always target the new config unless `--config PATH` is specified.
 - `--config PATH` acts as both the load override and the save target.
-- Changes to your places, home and sort order are saved as you make them. Your comments and layout in the file are kept.
+- Changes to your places, home, sort order, clock, map labels, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
 - Places given on the command line are for that session. Press <kbd>s</kbd> to keep them.
 - If the file has an error, the TUI opens with the defaults and never overwrites it.
 - `--reset` restores the defaults and keeps the old file as `config.toml.bak`.
@@ -199,6 +207,10 @@ sort_mode = "utc_offset_asc"
 default_view = "both"
 bar_color = "city"
 land_color = "neutral"
+clock = "24h"
+map_labels = "time"
+night_shade = 100
+overlap_row = true
 
 [overlap]
 default_window = "09:00-17:00"
@@ -223,6 +235,7 @@ days = "Sun-Thu"
 - **Hours** are `HH:MM-HH:MM` in local time and may cross midnight. An overnight shift belongs to the day it starts, so `22:00-06:00` on `Mon-Fri` runs into Saturday morning.
 - **Days** are a range (`Mon-Fri`, `Sun-Thu`), a list (`Mon,Wed`), `daily` or `none`.
 - **Colours**: `bar_color` is `city` or `status`, and `land_color` is `neutral` or `closest`.
+- **Display**: `clock` is `24h` or `12h` (`--plain` always uses 24 hours), `map_labels` is `time` or `zone`, and `night_shade` is a percentage from 0 to 100.
 - Other `[general]` fields are `nhours`, `anchor_time` (`HH:MM` in UTC), `width` (plain-text output only) and `plain`. `sort_mode` is one of `utc_offset_asc`, `utc_offset_desc`, `label_asc`, `label_desc` or `manual`.
 
 ### Upgrading from 0.4
