@@ -1298,3 +1298,43 @@ fn places_keep_their_colour_as_others_come_and_go() {
     assert_eq!(color_of(&state, "America/New_York"), new_york);
     assert_eq!(color_of(&state, "Asia/Tokyo"), tokyo);
 }
+
+#[test]
+fn hours_presets_apply_to_places_without_their_own() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut state = stored_state(&path, true);
+    support::set_hours(&mut state.session, "America/New_York", "06:00-12:00");
+    let hours = |state: &AppState| -> Vec<String> {
+        let zones = state.model.zones.iter();
+        zones.map(|zone| zone.schedule.window.to_string()).collect()
+    };
+    let mut seen = vec![];
+    for _ in 0..4 {
+        state.cycle_hours_preset();
+        seen.push(hours(&state));
+    }
+    let london: Vec<&str> = seen.iter().map(|hours| hours[0].as_str()).collect();
+    let cycle = ["08:00-18:00", "10:00-19:00", "07:00-15:00", "09:00-17:00"];
+    assert_eq!(london, cycle);
+    assert!(seen.iter().all(|hours| hours[1] == "06:00-12:00"));
+    let message = state.status.as_deref().unwrap();
+    assert_eq!(
+        message,
+        "Working hours: 09:00–17:00 · 1 place keeps its own"
+    );
+
+    state.cycle_hours_preset();
+    let saved = load(&path);
+    assert_eq!(saved.overlap.default_window.to_string(), "08:00-18:00");
+    assert!(saved.places.is_empty(), "the places were for this session");
+
+    // Hours that are not a preset lead to the first one.
+    state.session.default_window = "11:00-12:00".parse().unwrap();
+    state.cycle_hours_preset();
+    assert_eq!(hours(&state)[0], "09:00-17:00");
+
+    support::set_hours(&mut state.session, "Europe/London", "01:00-02:00");
+    state.cycle_hours_preset();
+    assert!(state.status.as_ref().unwrap().contains("its own hours"));
+}

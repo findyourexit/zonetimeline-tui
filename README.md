@@ -87,6 +87,7 @@ ztl list
 | `PLACE...`        | Show only these places for this session |
 | `--map`           | Launch the TUI with the map alone       |
 | `--plain`         | Render a text timeline and exit         |
+| `--no-mouse`      | Leave the mouse to the terminal         |
 | `--reset`         | Restore the default places and settings |
 | `list`            | Print supported timezone names and exit |
 
@@ -114,6 +115,10 @@ A world map sits above a table of your places. Everything shows the same instant
 
 Move by 15 minutes, an hour or a day, or press <kbd>g</kbd> and type a time (`15:30`, `3pm`, `15:30z`), an offset (`+2h`, `-1d`) or a date (`2027-03-28 09:00`).
 
+Press <kbd>b</kbd> to jump to the next good time to meet, or <kbd>B</kbd> for the one before. They look up to two weeks away, so they pass over weekends, and settle for a fallback only if no time suits everyone.
+
+Press <kbd>]</kbd> to zoom in on the bars, down to a single hour, and <kbd>[</kbd> to zoom out. Zoomed in, the time you are looking at stays in the middle.
+
 Press <kbd>m</kbd> to switch between the map and table together, the map alone, and the table alone.
 
 ### The Map
@@ -125,11 +130,24 @@ Press <kbd>m</kbd> to switch between the map and table together, the map alone, 
 - Land has the colour of one of your places when **clocks there show the same time**, following real time zone borders. Other land is grey, or set `land_color = "closest"` to give it a dimmed colour from the place closest in time.
 - The night side is darker, and moves as you move through time. Press <kbd>N</kbd> to change how dark it is, from off to 100%.
 - Labels show the local time. Press <kbd>L</kbd> for the time zone and its offset instead.
+- Press <kbd>+</kbd> to zoom in, up to 12×, and <kbd>-</kbd> to zoom out. The map follows the place you select; <kbd>Ctrl</kbd> or <kbd>Alt</kbd> with the arrow keys moves it freely. <kbd>0</kbd> shows the whole map and the whole day again.
 - The selected place is `◉`. Places with no real location, such as `UTC+5:30`, are a hollow `○` on the equator.
 
 ### Focus
 
 Press <kbd>Enter</kbd> to focus on the selected place: the others fade on the map and in the table, and land is coloured only where clocks show the same time as it. The focus follows as you select other places. Press <kbd>Enter</kbd> again or <kbd>Esc</kbd> to leave it.
+
+### Clock Changes
+
+Press <kbd>D</kbd> for the next clock change in every place, and what it does to the gap to home. Changes within 30 days stand out. A gap that moves means a regular meeting moves too, for one of you.
+
+### The Mouse
+
+- **Click** a row, a dot or a label to select that place, the bars to go to that time, or the clock at the top right to return to now.
+- **Drag** the bars to move through time, or a zoomed map to move it.
+- **Scroll** over the map or the bars to zoom, and anywhere else to change the selection.
+
+While `ztl` uses the mouse, most terminals need <kbd>Shift</kbd> or <kbd>Option</kbd> held down to select text. Start it with `--no-mouse`, or set `mouse = false`, to leave the mouse to the terminal.
 
 ### Small Windows and Limited Colour
 
@@ -156,10 +174,16 @@ The list covers cities of 50,000 people or more, plus capitals. For anywhere sma
 | <kbd>PgUp</kbd> / <kbd>PgDn</kbd>                               | Move by one day             |
 | <kbd>g</kbd>                                                    | Go to a time or date        |
 | <kbd>n</kbd>                                                    | Back to now                 |
+| <kbd>b</kbd> / <kbd>B</kbd>                                     | Next / previous best time   |
+| <kbd>[</kbd> / <kbd>]</kbd>                                     | Zoom the bars out / in      |
 | <kbd>Up</kbd> / <kbd>Down</kbd>, <kbd>j</kbd> / <kbd>k</kbd>    | Select a place              |
 | <kbd>Enter</kbd>                                                | Focus on a place, or stop   |
 | <kbd>*</kbd>                                                    | Set or clear home           |
+| <kbd>D</kbd>                                                    | Clock changes ahead         |
 | <kbd>m</kbd>                                                    | Map and table, map, table   |
+| <kbd>-</kbd> / <kbd>+</kbd>                                     | Zoom the map out / in       |
+| <kbd>Ctrl</kbd> or <kbd>Alt</kbd> + arrows                      | Move a zoomed map           |
+| <kbd>0</kbd>                                                    | Reset both zooms            |
 | <kbd>t</kbd>                                                    | 12-hour or 24-hour clock    |
 | <kbd>L</kbd>                                                    | Map labels: time or zone    |
 | <kbd>N</kbd>                                                    | Night shading on the map    |
@@ -168,6 +192,7 @@ The list covers cities of 50,000 people or more, plus capitals. For anywhere sma
 | <kbd>x</kbd>                                                    | Remove zone                 |
 | <kbd>J</kbd> / <kbd>K</kbd>                                     | Reorder (Manual sort)       |
 | <kbd>e</kbd>                                                    | Edit working hours and days |
+| <kbd>w</kbd>                                                    | Next working-hours preset   |
 | <kbd>o</kbd>                                                    | Cycle sort mode             |
 | <kbd>s</kbd>                                                    | Keep this list and view     |
 | <kbd>?</kbd>                                                    | Help                        |
@@ -184,7 +209,7 @@ Config discovery is asymmetric by design:
 - Reads check the new config first, then fall back to the legacy path.
 - Writes always target the new config unless `--config PATH` is specified.
 - `--config PATH` acts as both the load override and the save target.
-- Changes to your places, home, sort order, clock, map labels, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
+- Changes to your places, home, sort order, default working hours, clock, map labels, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
 - Places given on the command line are for that session. Press <kbd>s</kbd> to keep them.
 - If the file has an error, the TUI opens with the defaults and never overwrites it.
 - `--reset` restores the defaults and keeps the old file as `config.toml.bak`.
@@ -211,11 +236,13 @@ clock = "24h"
 map_labels = "time"
 night_shade = 100
 overlap_row = true
+mouse = true
 
 [overlap]
 default_window = "09:00-17:00"
 default_days = "Mon-Fri"
 shoulder_hours = 1
+hours_presets = ["09:00-17:00", "08:00-18:00", "10:00-19:00", "07:00-15:00"]
 
 [home]
 zone = "Europe/London"
@@ -233,6 +260,7 @@ days = "Sun-Thu"
 
 - **Places** need a `zone`: an IANA name, `local`, `UTC`, or an offset such as `UTC+5:30`. `name` is optional, and lets two places share a zone. `location` is an optional `[latitude, longitude]` for the map; adding a city fills it in. Unset `hours` and `days` follow the `[overlap]` defaults. `color` is a number from 1 to 10, chosen for you when unset.
 - **Hours** are `HH:MM-HH:MM` in local time and may cross midnight. An overnight shift belongs to the day it starts, so `22:00-06:00` on `Mon-Fri` runs into Saturday morning.
+- **Presets**: <kbd>w</kbd> switches `default_window` to the next of `hours_presets`. Places with their own `hours` keep them.
 - **Days** are a range (`Mon-Fri`, `Sun-Thu`), a list (`Mon,Wed`), `daily` or `none`.
 - **Colours**: `bar_color` is `city` or `status`, and `land_color` is `neutral` or `closest`.
 - **Display**: `clock` is `24h` or `12h` (`--plain` always uses 24 hours), `map_labels` is `time` or `zone`, and `night_shade` is a percentage from 0 to 100.

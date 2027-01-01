@@ -41,4 +41,4 @@ expression: "text(&world_state(), 120, 40)"
                                                                                                                         
                                                                                                                         
  ▸ Los Angeles · off, core in 4h · ☼ 06:41  ☾ 19:13 · -7h from home · clocks -1h Sun 01 Nov 2026 · America/Los_Angeles  
- ←→ time  ↑↓ select  a add  m view  g go to  n now  e edit  * home  x remove  Enter focus  o sort:UTC+  ? help  q quit
+ ←→ time  ↑↓ select  a add  m view  g go to  n now  b best  e edit  * home  o sort:UTC+  Enter focus  ? help  q quit

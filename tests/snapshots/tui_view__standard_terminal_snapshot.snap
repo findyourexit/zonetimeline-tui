@@ -25,4 +25,4 @@ expression: "text(&world_state(), 80, 24)"
 ╰──────────────────────────────────────────────────────────────────────────────╯
  Best  15:00–16:00 UTC · 1h · 4/6 · fallback   08:00–09:00 Los Angeles          
  ▸ Los Angeles · off, core in 4h · ☼ 06:41  ☾ 19:13 · -7h from home             
- ←→ time  ↑↓ select  a add  m view  g go to  n now  e edit  ? help  q quit
+ ←→ time  ↑↓ select  a add  m view  g go to  n now  b best  ? help  q quit

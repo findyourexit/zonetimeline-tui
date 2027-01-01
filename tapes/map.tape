@@ -1,5 +1,6 @@
 # "The Map" GIF (-> assets/map.gif): the map alone. Walking down the list moves the
-# highlight between cities; moving through time sweeps night across the map.
+# highlight between cities; moving through time sweeps night across the map; then
+# zooming in on one place and on to the next.
 #
 # Regenerate from the repo root:
 #   cargo build --release && vhs tapes/map.tape
@@ -41,9 +42,17 @@ Sleep 1.4s
 Right@150ms 32
 Sleep 1.6s
 
+# Zoom in on the selected place, follow the selection, and back out.
+Type@500ms "+++"
+Sleep 1.4s
+Up@1300ms 2
+Sleep 1.2s
+Type "0"
+Sleep 1s
+
 # Snap back to now.
 Type "n"
-Sleep 2.2s
+Sleep 2s
 
 # Quit hidden so the exit-to-shell frame is never captured.
 Hide

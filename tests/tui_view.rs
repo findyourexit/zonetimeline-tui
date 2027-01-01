@@ -389,7 +389,7 @@ fn help_lists_every_key_even_in_a_short_window() {
     for (w, h) in [(120, 40), (80, 24), (60, 18), (60, 10)] {
         state.open_help();
         let mut screens = text(&state, w, h);
-        for _ in 0..3 {
+        for _ in 0..6 {
             state.help_page += 1;
             screens += &text(&state, w, h);
         }

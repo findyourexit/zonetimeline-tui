@@ -1,5 +1,5 @@
 # "The Main Screen" GIF (-> assets/timeline.gif): moving through time in quarter
-# hours, with the ▼ now marker and the best meeting windows.
+# hours, jumping between the best meeting times, and zooming in on the bars.
 #
 # Regenerate from the repo root:
 #   cargo build --release && vhs tapes/timeline.tape
@@ -38,9 +38,17 @@ Sleep 900ms
 Right@160ms 20
 Sleep 1.4s
 
-# Move down the list.
-Down@1200ms 2
-Sleep 1.2s
+# Jump to the next good time to meet, then the one after.
+Type "b"
+Sleep 1.6s
+Type "b"
+Sleep 1.6s
+
+# Zoom in on the bars, and back out.
+Type@700ms "]]"
+Sleep 1.6s
+Type "0"
+Sleep 1s
 
 # Back to now (the ▼ marker).
 Type "n"

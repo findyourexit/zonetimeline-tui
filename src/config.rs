@@ -31,7 +31,7 @@ use crate::core::model::{
 };
 use crate::core::place::{COLORS, Place};
 use crate::core::timezones::parse_zone;
-use crate::core::windows::{Weekdays, WorkWindow};
+use crate::core::windows::{DEFAULT_PRESETS, Weekdays, WorkWindow};
 
 /// Format version written to the config file.
 pub const CONFIG_VERSION: u32 = 2;
@@ -158,6 +158,8 @@ pub struct GeneralConfig {
     pub night_shade: Option<u8>,
     /// Whether the overlap row is shown.
     pub overlap_row: Option<bool>,
+    /// Whether the TUI responds to the mouse.
+    pub mouse: Option<bool>,
 }
 
 /// `[overlap]` section -- working hours for places without their own.
@@ -170,6 +172,8 @@ pub struct OverlapConfig {
     pub default_days: Weekdays,
     /// Hours of "shoulder" time around each shift.
     pub shoulder_hours: u16,
+    /// Working hours that `w` switches between.
+    pub hours_presets: Option<Vec<WorkWindow>>,
 }
 
 impl Default for OverlapConfig {
@@ -178,6 +182,7 @@ impl Default for OverlapConfig {
             default_window: WorkWindow::default(),
             default_days: Weekdays::default(),
             shoulder_hours: 1,
+            hours_presets: None,
         }
     }
 }
@@ -254,6 +259,7 @@ impl TryFrom<FileConfigV1> for FileConfig {
                     Some(window) => window.parse()?,
                 },
                 default_days: defaults.default_days,
+                hours_presets: None,
                 shoulder_hours: old
                     .overlap
                     .shoulder_hours
@@ -328,6 +334,14 @@ fn parse_config(raw: &str) -> Result<FileConfig> {
         .is_some_and(|shade| shade > FULL_NIGHT_SHADE)
     {
         bail!("night_shade must be between 0 and {FULL_NIGHT_SHADE}");
+    }
+    if file
+        .overlap
+        .hours_presets
+        .as_ref()
+        .is_some_and(Vec::is_empty)
+    {
+        bail!("hours_presets needs at least one entry");
     }
     for place in file.home.iter().chain(&file.places) {
         parse_zone(&place.zone)?;
@@ -508,6 +522,11 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
         plain: cli.plain || general.plain,
         default_window: file.overlap.default_window,
         default_days: file.overlap.default_days,
+        hours_presets: file
+            .overlap
+            .hours_presets
+            .clone()
+            .unwrap_or_else(|| DEFAULT_PRESETS.to_vec()),
         shoulder_hours: cli.shoulder_hours.unwrap_or(file.overlap.shoulder_hours),
         step_minutes: general.step_minutes.unwrap_or(DEFAULT_STEP_MINUTES),
         sort_mode: general.sort_mode.unwrap_or_default(),
@@ -522,5 +541,6 @@ pub fn merge_with_cli(cli: &Cli, file: &FileConfig) -> Result<SessionConfig> {
         map_labels: general.map_labels.unwrap_or_default(),
         night_shade: general.night_shade.unwrap_or(FULL_NIGHT_SHADE),
         overlap_row: general.overlap_row.unwrap_or(true),
+        mouse: !cli.no_mouse && general.mouse.unwrap_or(true),
     })
 }

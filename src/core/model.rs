@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::place::{COLORS, Place};
 use super::timezones::{ZoneHandle, parse_zone};
-use super::windows::{Availability, Schedule, Weekdays, WorkWindow};
+use super::windows::{Availability, DEFAULT_PRESETS, Schedule, Weekdays, WorkWindow};
 
 /// Default minutes moved by one press of left or right.
 pub const DEFAULT_STEP_MINUTES: u16 = 15;
@@ -207,6 +207,8 @@ pub struct SessionConfig {
     pub plain: bool,
     /// Working hours for places without their own.
     pub default_window: WorkWindow,
+    /// Working hours that can be switched to in place of `default_window`.
+    pub hours_presets: Vec<WorkWindow>,
     /// Working days for places without their own.
     pub default_days: Weekdays,
     /// Hours added before and after each shift as "shoulder" time.
@@ -229,6 +231,8 @@ pub struct SessionConfig {
     pub night_shade: u8,
     /// Show the overlap row below the places.
     pub overlap_row: bool,
+    /// Respond to the mouse.
+    pub mouse: bool,
 }
 
 impl Default for SessionConfig {
@@ -241,6 +245,7 @@ impl Default for SessionConfig {
             width: None,
             plain: false,
             default_window: WorkWindow::default(),
+            hours_presets: DEFAULT_PRESETS.to_vec(),
             default_days: Weekdays::default(),
             shoulder_hours: 1,
             step_minutes: DEFAULT_STEP_MINUTES,
@@ -252,6 +257,7 @@ impl Default for SessionConfig {
             map_labels: MapLabels::default(),
             night_shade: FULL_NIGHT_SHADE,
             overlap_row: true,
+            mouse: true,
         }
     }
 }
@@ -332,6 +338,29 @@ pub struct ClassifiedWindow {
     pub total_zones: usize,
 }
 
+impl ClassifiedWindow {
+    /// How well the window suits everyone, in a word.
+    pub fn tier_name(&self) -> &'static str {
+        match self.tier {
+            WindowTier::Ideal => "ideal",
+            WindowTier::Feasible => "feasible",
+            WindowTier::LeastBad => "fallback",
+        }
+    }
+
+    /// How many places it suits: `all 6` or `4/6`.
+    pub fn reach(&self) -> String {
+        if self.zones_in_window >= self.total_zones {
+            format!("all {}", self.total_zones)
+        } else {
+            format!("{}/{}", self.zones_in_window, self.total_zones)
+        }
+    }
+}
+
+/// How far [`ComparisonModel::nearest_best`] looks, in minutes.
+const BEST_SEARCH_MINUTES: usize = 14 * 24 * 60;
+
 /// Top-level model that owns the full result of a comparison.
 ///
 /// Resolves the places, picks the visible range, classifies every minute in it
@@ -403,13 +432,59 @@ impl ComparisonModel {
         &self.session
     }
 
-    /// Minutes from the start of the visible range to `instant`, if it is in range.
-    pub fn minute_of(&self, instant: Timestamp) -> Option<i64> {
-        let minute = instant
-            .duration_since(self.start_utc)
-            .as_secs()
-            .div_euclid(60);
-        (0..self.total_minutes).contains(&minute).then_some(minute)
+    /// The next good time to meet after the instant being looked at, or the last one
+    /// to start before it. Looks two weeks that way, and settles for a fallback only
+    /// if nothing in that time suits everyone.
+    pub fn nearest_best(&self, forward: bool) -> Option<ClassifiedWindow> {
+        let search = SignedDuration::from_mins(BEST_SEARCH_MINUTES as i64);
+        let minute = Timestamp::from_second(self.instant.as_second().div_euclid(60) * 60).ok()?;
+        let start = if forward { minute } else { minute - search };
+        // A day more than is searched, so that the window found has its true end.
+        let classes = build_minute_bitmap(
+            &self.zones,
+            start,
+            search.as_mins() + 24 * 60,
+            self.session.shoulder_hours * 60,
+        );
+        let rank = |class| match class {
+            MinuteClass::Ideal => u16::MAX,
+            MinuteClass::Feasible => u16::MAX - 1,
+            MinuteClass::Partial(places) => u16::from(places),
+            MinuteClass::None => 0,
+        };
+        let mut best: Option<(u16, usize, &[MinuteClass])> = None;
+        let mut at = 0;
+        for run in classes.chunk_by(|a, b| a == b) {
+            let rank = rank(run[0]);
+            // What is under way when the search starts has no known beginning.
+            let in_range = rank > 0 && (1..BEST_SEARCH_MINUTES).contains(&at);
+            let better = best.is_none_or(
+                |(other, ..)| {
+                    if forward { rank > other } else { rank >= other }
+                },
+            );
+            if in_range && better {
+                best = Some((rank, at, run));
+            }
+            at += run.len();
+        }
+        let (_, at, run) = best?;
+        let (tier, zones_in_window) = match run[0] {
+            MinuteClass::Ideal => (WindowTier::Ideal, self.zones.len()),
+            MinuteClass::Feasible => (WindowTier::Feasible, self.zones.len()),
+            MinuteClass::Partial(places) => (WindowTier::LeastBad, places.into()),
+            MinuteClass::None => return None,
+        };
+        let start_utc = start + SignedDuration::from_mins(at as i64);
+        let duration_minutes = run.len() as i64;
+        Some(ClassifiedWindow {
+            tier,
+            start_utc,
+            end_utc: start_utc + SignedDuration::from_mins(duration_minutes),
+            duration_minutes,
+            zones_in_window,
+            total_zones: self.zones.len(),
+        })
     }
 }
 

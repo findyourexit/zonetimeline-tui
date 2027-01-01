@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The mouse.** Click a place in the table or on the map to select it, and the bars to go to that time. Drag the bars to move through time, and scroll to zoom. Use `--no-mouse` or `mouse = false` to leave the mouse to the terminal, for selecting text.
+- **Jump to the best times.** <kbd>b</kbd> and <kbd>B</kbd> go to the next and previous good time to meet, across days and weekends.
+- **Clock changes.** <kbd>D</kbd> lists the next clock change in every place and what it does to the gap to home.
+- **Zoom.** <kbd>+</kbd> and <kbd>-</kbd> zoom the map, up to 12×, and <kbd>Ctrl</kbd> or <kbd>Alt</kbd> with the arrow keys moves it. <kbd>[</kbd> and <kbd>]</kbd> zoom the bars, down to an hour. <kbd>0</kbd> resets both.
+- **Working-hours presets.** <kbd>w</kbd> switches the default working hours between four presets, or your own with `hours_presets`.
+
+### Fixed
+
+- The warning about a coming change in the gap to home could miss a change that followed one both places made together.
+
 ## [0.7.0] - 2027-01-01
 
 ### Added
