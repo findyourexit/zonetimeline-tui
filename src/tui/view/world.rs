@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use jiff::Timestamp;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
 use super::{day_and_time, width};
@@ -14,12 +14,11 @@ use crate::core::model::{FULL_NIGHT_SHADE, LandColor, MapLabels, ResolvedZone};
 use crate::core::timezones::{ZoneHandle, format_utc_offset_short, parse_zone};
 use crate::tui::map::locations::{Placement, ZoneLocation, locate, locate_place, wrap_lon};
 use crate::tui::map::solar::{self, SunPosition};
-use crate::tui::map::zone_grid::{COLUMNS, LAT_MAX, LAT_MIN, ROWS, ZoneGrid};
+use crate::tui::map::viewport::{Viewport, ZOOMS};
+use crate::tui::map::zone_grid::{CELLS_PER_DEGREE, COLUMNS, LAT_MAX, ROWS, ZoneGrid};
 use crate::tui::palette::{Capability, FADED, Palette, Role, mix, rgb};
 use crate::tui::state::AppState;
 
-/// Columns per row at which the map is in proportion, with cells twice as tall as wide.
-const ASPECT: f64 = 360.0 / (LAT_MAX - LAT_MIN) * 2.0;
 /// Map rows from which labels have a second line, with the time or time zone.
 const DETAIL_LABEL_ROWS: u16 = 18;
 /// Map rows from which every place is named, not only the selected one.
@@ -31,70 +30,33 @@ const CLOSEST_LAND: f64 = 0.45;
 /// Share of a dot's area that must be land, in percent.
 const LAND_THRESHOLD: usize = 40;
 
-/// Rows of map that `columns` leaves room for.
-pub(super) fn rows_for_width(columns: u16) -> u16 {
-    (f64::from(columns) / ASPECT) as u16
-}
-
-pub(super) fn render(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
-    let rows = area.height.min(rows_for_width(area.width));
-    let columns = ((f64::from(rows) * ASPECT).round() as u16).min(area.width);
-    if rows == 0 || columns == 0 {
-        return;
-    }
-    let map = MapArea(Rect::new(
-        area.x + (area.width - columns) / 2,
-        area.y + (area.height - rows) / 2,
-        columns,
-        rows,
-    ));
+/// Draw the map. Returns where each place's dot and label are, and its row.
+pub(super) fn render(
+    buffer: &mut Buffer,
+    area: Rect,
+    state: &AppState,
+    palette: &Palette,
+) -> Vec<(Rect, usize)> {
+    let Some(map) = state.map_viewport(area) else {
+        return Vec::new();
+    };
     let sun = solar::subsolar(state.instant());
-    draw_land(buffer, area, map, &sun, state, palette);
+    draw_land(buffer, area, &map, &sun, state, palette);
     if let Some((x, y)) = map.cell_of(sun.lat, sun.lon) {
         draw_text(buffer, x, y, "☼", palette.style(Role::Caution));
     }
-    draw_places(buffer, area, map, state, palette);
-}
-
-/// Where the map itself is, inside an area that may be larger.
-#[derive(Clone, Copy)]
-struct MapArea(Rect);
-
-impl MapArea {
-    /// Latitude and longitude at the centre of a cell. Cells outside the map take
-    /// the value at its edge, so day and night run on into the margins.
-    fn point_at(self, x: u16, y: u16) -> (f64, f64) {
-        let Self(map) = self;
-        let column = x.clamp(map.x, map.right() - 1) - map.x;
-        let row = y.clamp(map.y, map.bottom() - 1) - map.y;
-        let across = (f64::from(column) + 0.5) / f64::from(map.width);
-        let down = (f64::from(row) + 0.5) / f64::from(map.height);
-        (LAT_MAX - down * (LAT_MAX - LAT_MIN), across * 360.0 - 180.0)
-    }
-
-    /// The cell holding a point, or `None` north or south of the map.
-    fn cell_of(self, lat: f64, lon: f64) -> Option<(u16, u16)> {
-        let Self(map) = self;
-        let across = (wrap_lon(lon) + 180.0) / 360.0;
-        let down = (LAT_MAX - lat) / (LAT_MAX - LAT_MIN);
-        (0.0..1.0).contains(&down).then(|| {
-            (
-                map.x + (across * f64::from(map.width)) as u16,
-                map.y + (down * f64::from(map.height)) as u16,
-            )
-        })
-    }
+    draw_places(buffer, area, &map, state, palette)
 }
 
 fn draw_land(
     buffer: &mut Buffer,
     area: Rect,
-    map: MapArea,
+    map: &Viewport,
     sun: &SunPosition,
     state: &AppState,
     palette: &Palette,
 ) {
-    let land = LandShape::sized(map.0.width, map.0.height);
+    let land = LandShape::in_view(map);
     let colors = zone_colors(state);
     let theme = palette.theme();
     let shade = f64::from(state.session.night_shade) / f64::from(FULL_NIGHT_SHADE);
@@ -104,9 +66,8 @@ fn draw_land(
             let night = 1.0 - solar::daylight(sun, lat, lon);
             let daylight = 1.0 - night * shade;
             let here = map
-                .0
-                .contains(Position::new(x, y))
-                .then(|| land.cell(x - map.0.x, y - map.0.y))
+                .contains(x, y)
+                .then(|| land.cell(x - map.cells.x, y - map.cells.y))
                 .flatten();
             let glyph = here.map_or(' ', |(dots, _)| braille(dots));
             let color = here.and_then(|(_, zone)| colors[zone]);
@@ -227,32 +188,33 @@ fn distance(a: &ZoneLocation, b: &ZoneLocation) -> f64 {
     (wrap_lon(a.lon - b.lon) * narrowing).hypot(a.lat - b.lat)
 }
 
-/// Land at one map size: the braille dots of each cell, and the zone most of them are in.
+/// Land in one view: the braille dots of each cell, and the zone most of them are in.
 struct LandShape {
-    columns: u16,
-    rows: u16,
+    view: Viewport,
     cells: Vec<Option<(u8, usize)>>,
 }
 
 impl LandShape {
-    /// The land for this map size, kept from the last frame when the size is the same.
-    fn sized(columns: u16, rows: u16) -> Rc<Self> {
+    /// The land in this view, kept from the last frame when the view is the same.
+    fn in_view(view: &Viewport) -> Rc<Self> {
         thread_local! {
             static LAST: RefCell<Option<Rc<LandShape>>> = const { RefCell::new(None) };
         }
         LAST.with_borrow_mut(|last| match last {
-            Some(shape) if (shape.columns, shape.rows) == (columns, rows) => Rc::clone(shape),
-            _ => Rc::clone(last.insert(Rc::new(Self::new(columns, rows)))),
+            Some(shape) if shape.view == *view => Rc::clone(shape),
+            _ => Rc::clone(last.insert(Rc::new(Self::new(view)))),
         })
     }
 
-    fn new(columns: u16, rows: u16) -> Self {
+    fn new(view: &Viewport) -> Self {
         let grid = ZoneGrid::get();
+        let (columns, rows) = (view.cells.width, view.cells.height);
         let (dots_across, dots_down) = (usize::from(columns) * 2, usize::from(rows) * 4);
         // The part of the grid that a dot covers, in cells. Never empty.
-        let span = |dot: usize, dots: usize, cells: usize| {
-            let start = dot * cells / dots;
-            start..((dot + 1) * cells).div_ceil(dots).max(start + 1)
+        let span = |dot: usize, dots: usize, from: f64, degrees: f64| {
+            let edge = |dot: usize| (from + dot as f64 * degrees / dots as f64) * CELLS_PER_DEGREE;
+            let start = edge(dot) as usize;
+            start..(edge(dot + 1).ceil() as usize).max(start + 1)
         };
         let mut cells = Vec::with_capacity(usize::from(columns) * usize::from(rows));
         for row in 0..usize::from(rows) {
@@ -261,13 +223,15 @@ impl LandShape {
                 let mut votes: Vec<(usize, usize)> = Vec::new();
                 for (dx, bits) in DOT_BITS.iter().enumerate() {
                     for (dy, bit) in bits.iter().enumerate() {
-                        let across = span(column * 2 + dx, dots_across, COLUMNS);
-                        let down = span(row * 4 + dy, dots_down, ROWS);
+                        let dot = column * 2 + dx;
+                        let across = span(dot, dots_across, view.west + 180.0, view.lon_span);
+                        let dot = row * 4 + dy;
+                        let down = span(dot, dots_down, LAT_MAX - view.north, view.lat_span);
                         let area = across.len() * down.len();
                         let mut land = 0;
                         for zone in down
                             .flat_map(|r| across.clone().map(move |c| (r, c)))
-                            .filter_map(|(r, c)| grid.zone_of_cell(r, c))
+                            .filter_map(|(r, c)| grid.zone_of_cell(r.min(ROWS - 1), c % COLUMNS))
                         {
                             land += 1;
                             match votes.iter_mut().find(|(voted, _)| *voted == zone) {
@@ -284,15 +248,12 @@ impl LandShape {
                 cells.push(zone.filter(|_| dots != 0).map(|(zone, _)| (dots, zone)));
             }
         }
-        Self {
-            columns,
-            rows,
-            cells,
-        }
+        Self { view: *view, cells }
     }
 
     fn cell(&self, column: u16, row: u16) -> Option<(u8, usize)> {
-        self.cells[usize::from(row) * usize::from(self.columns) + usize::from(column)]
+        let columns = usize::from(self.view.cells.width);
+        self.cells[usize::from(row) * columns + usize::from(column)]
     }
 }
 
@@ -318,8 +279,15 @@ fn label_detail(state: &AppState, zone: &ResolvedZone) -> String {
     }
 }
 
-/// Draw a dot for every place, and labels where they fit without overlapping.
-fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, palette: &Palette) {
+/// Draw a dot for every place in view, and labels where they fit without
+/// overlapping. Returns where they are, dots first, with the row of each.
+fn draw_places(
+    buffer: &mut Buffer,
+    area: Rect,
+    map: &Viewport,
+    state: &AppState,
+    palette: &Palette,
+) -> Vec<(Rect, usize)> {
     let instant = state.instant();
     // Selected first, so its label gets the best spot.
     let mut order: Vec<usize> = (0..state.display_order.len()).collect();
@@ -330,16 +298,27 @@ fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, 
             let zone = &state.model.zones[state.display_order[row]];
             let location = locate_place(zone, instant);
             let cell = map.cell_of(location.lat, location.lon)?;
-            Some((zone, location, cell, row == state.selected_zone))
+            Some((zone, location, cell, row))
         })
         .collect();
 
-    let mut taken: Vec<Rect> = places
+    let mut marks: Vec<(Rect, usize)> = places
         .iter()
-        .map(|(_, _, (x, y), _)| Rect::new(*x, *y, 1, 1))
+        .map(|(_, _, (x, y), row)| (Rect::new(*x, *y, 1, 1), *row))
         .collect();
-    for (zone, _, cell, selected) in &places {
-        let rows = map.0.height;
+    let mut taken: Vec<Rect> = marks.iter().map(|(area, _)| *area).collect();
+    if state.map_zoom > 0 {
+        let hint = format!(" {}×  0 to reset ", ZOOMS[state.map_zoom]);
+        let spot = Rect::new(area.x, area.y, width(&hint) as u16, 1).intersection(area);
+        for position in spot.positions() {
+            buffer[position].set_char(' ');
+        }
+        draw_text(buffer, spot.x, spot.y, &hint, palette.style(Role::Muted));
+        taken.push(spot);
+    }
+    for (zone, _, cell, row) in &places {
+        let selected = *row == state.selected_zone;
+        let rows = map.cells.height;
         if rows < NAME_LABEL_ROWS && !selected {
             continue;
         }
@@ -358,6 +337,7 @@ fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, 
             continue;
         };
         taken.push(spot);
+        marks.push((spot, *row));
         // Blank the land behind the label, one cell either side.
         for position in spot.positions() {
             buffer[position].set_char(' ');
@@ -368,7 +348,7 @@ fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, 
         } else {
             palette.city(zone.color()).add_modifier(Modifier::BOLD)
         };
-        if *selected {
+        if selected {
             name = name.add_modifier(Modifier::UNDERLINED);
         }
         let small = match palette.capability() {
@@ -381,9 +361,10 @@ fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, 
         }
     }
 
-    for (zone, location, (x, y), selected) in places.iter().rev() {
+    for (zone, location, (x, y), row) in places.iter().rev() {
+        let selected = *row == state.selected_zone;
         let glyph = match location.placement {
-            _ if *selected => "◉",
+            _ if selected => "◉",
             Placement::Geographic => "●",
             Placement::Offset => "○",
         };
@@ -394,6 +375,7 @@ fn draw_places(buffer: &mut Buffer, area: Rect, map: MapArea, state: &AppState, 
         };
         draw_text(buffer, *x, *y, glyph, style);
     }
+    marks
 }
 
 /// Where to put a label for the dot at `(x, y)`, padded by a cell either side.

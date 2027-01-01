@@ -7,10 +7,11 @@
 //! has moved to ([`pinned`](AppState::pinned)).
 
 use anyhow::{Result, anyhow, bail};
-use jiff::civil::Weekday;
+use jiff::civil::{Time, Weekday};
 use jiff::{SignedDuration, Timestamp};
+use ratatui::layout::Rect;
 
-use crate::config::{GeneralConfig, Store};
+use crate::config::{FileConfig, Store};
 use crate::core::goto::parse_goto;
 use crate::core::model::{
     ComparisonModel, FULL_NIGHT_SHADE, MapLabels, ResolvedZone, SessionConfig, SortMode, ViewMode,
@@ -20,6 +21,8 @@ use crate::core::place::{Place, split_name};
 use crate::core::timezones::{ZoneHandle, parse_zone};
 use crate::core::windows::{Weekdays, WorkWindow};
 use crate::tui::forms::{Modal, Pane, TIME_SLOTS, matches, time_slot_index_for_time};
+use crate::tui::map::locations::locate_place;
+use crate::tui::map::viewport::{Viewport, ZOOMS};
 
 /// Shown when a move is attempted while the list is sorted automatically.
 const MOVE_NEEDS_MANUAL_SORT: &str = "Places only move in Manual sort (press o to change)";
@@ -27,6 +30,8 @@ const MOVE_NEEDS_MANUAL_SORT: &str = "Places only move in Manual sort (press o t
 const SESSION_ONLY: &str = "Not saved: these places are for this session (press s to keep them)";
 /// How much one press changes the night shading, in percent.
 const NIGHT_SHADE_STEP: u8 = 25;
+/// Hours shown at each step of zooming in on the timeline.
+const TIMELINE_ZOOMS: [u16; 4] = [12, 6, 3, 1];
 
 /// Central application state for the TUI session.
 #[derive(Debug, Clone)]
@@ -43,12 +48,21 @@ pub struct AppState {
     pub show_help: bool,
     /// Page of help on screen, counted on past the last one; drawing wraps it.
     pub help_page: usize,
+    /// Show the clock changes ahead.
+    pub show_clock_changes: bool,
     pub status: Option<String>,
     pub modal: Option<Modal>,
     /// Row order on screen, as indices into `model.zones`.
     pub display_order: Vec<usize>,
     /// What the main screen shows.
     pub view: ViewMode,
+    /// Hours on the timeline when zoomed in, or `None` for the whole range.
+    pub timeline_hours: Option<u16>,
+    /// How far the map is zoomed in, as an index into [`ZOOMS`].
+    pub map_zoom: usize,
+    /// Where the map has been moved to, as latitude and longitude. `None` keeps the
+    /// selected place in the middle.
+    pub map_center: Option<(f64, f64)>,
     /// Where edits are saved; `None` keeps them in memory.
     pub store: Option<Store>,
 }
@@ -68,6 +82,10 @@ impl AppState {
             focus: false,
             show_help: false,
             help_page: 0,
+            show_clock_changes: false,
+            timeline_hours: None,
+            map_zoom: 0,
+            map_center: None,
             status: None,
             modal: None,
             display_order,
@@ -137,7 +155,7 @@ impl AppState {
         let clock = self.session.clock.toggled();
         self.session.clock = clock;
         self.status = None;
-        self.keep_setting(|general| general.clock = Some(clock));
+        self.keep_setting(|file| file.general.clock = Some(clock));
     }
 
     /// Switch map labels between the local time and the time zone.
@@ -148,7 +166,7 @@ impl AppState {
         };
         self.session.map_labels = labels;
         self.status = Some(message.to_string());
-        self.keep_setting(|general| general.map_labels = Some(labels));
+        self.keep_setting(|file| file.general.map_labels = Some(labels));
     }
 
     /// Make the night side of the map a step darker, going from full back to none.
@@ -163,7 +181,7 @@ impl AppState {
             0 => "Night shading: off".to_string(),
             shade => format!("Night shading: {shade}%"),
         });
-        self.keep_setting(|general| general.night_shade = Some(shade));
+        self.keep_setting(|file| file.general.night_shade = Some(shade));
     }
 
     /// Show or hide the overlap row.
@@ -172,7 +190,186 @@ impl AppState {
         self.session.overlap_row = shown;
         let word = if shown { "shown" } else { "hidden" };
         self.status = Some(format!("Overlap row: {word}"));
-        self.keep_setting(|general| general.overlap_row = Some(shown));
+        self.keep_setting(|file| file.general.overlap_row = Some(shown));
+    }
+
+    /// Switch to the next of the preset working hours, for every place without its own.
+    pub fn cycle_hours_preset(&mut self) {
+        let places = &self.session.places;
+        let own = places.iter().filter(|place| place.hours.is_some()).count();
+        if own == places.len() {
+            self.status = Some("Every place has its own hours (press e to edit)".to_string());
+            return;
+        }
+        let mut session = self.session.clone();
+        let presets = &session.hours_presets;
+        let current = presets
+            .iter()
+            .position(|hours| *hours == session.default_window);
+        let next = current.map_or(0, |index| (index + 1) % presets.len());
+        let Some(&hours) = presets.get(next) else {
+            return;
+        };
+        session.default_window = hours;
+        if let Err(error) = self.apply_session(session, self.selected_index()) {
+            self.status = Some(error.to_string());
+            return;
+        }
+        let clock = |minute: u16| {
+            let time = Time::constant((minute / 60) as i8, (minute % 60) as i8, 0, 0);
+            self.session.clock.time(time)
+        };
+        let (start, end) = (clock(hours.start_minute), clock(hours.end_minute));
+        let kept = match own {
+            0 => String::new(),
+            1 => " · 1 place keeps its own".to_string(),
+            own => format!(" · {own} places keep their own"),
+        };
+        self.status = Some(format!("Working hours: {start}–{end}{kept}"));
+        self.keep_setting(|file| file.overlap.default_window = hours);
+    }
+
+    /// Move to the start of the next or previous good time to meet.
+    pub fn go_to_best(&mut self, forward: bool) {
+        let Some(window) = self.model.nearest_best(forward) else {
+            self.status = Some("No other good time within two weeks".to_string());
+            return;
+        };
+        self.go_to(window.start_utc);
+        if self.pinned != Some(window.start_utc) {
+            return;
+        }
+        let home = &self.model.home;
+        let start = home.local_time(window.start_utc);
+        let end = home.local_time(window.end_utc);
+        let clock = self.session.clock;
+        self.status = Some(format!(
+            "{} {}–{} {} · {} · {}",
+            start.strftime("%a %d %b"),
+            clock.time(start.time()),
+            clock.time(end.time()),
+            self.model.home_label,
+            window.reach(),
+            window.tier_name(),
+        ));
+    }
+
+    /// Start and length in minutes of the time the bars cover.
+    pub fn timeline(&self) -> (Timestamp, i64) {
+        let whole = (self.model.start_utc, self.model.total_minutes);
+        let Some(hours) = self.timeline_hours else {
+            return whole;
+        };
+        let minutes = i64::from(hours) * 60;
+        let middle = self.instant().as_second().div_euclid(60);
+        Timestamp::from_second((middle - minutes / 2) * 60).map_or(whole, |start| (start, minutes))
+    }
+
+    /// Whether the time being looked at stays in the middle of the bars, rather than
+    /// moving across a fixed day.
+    pub fn timeline_is_centred(&self) -> bool {
+        self.timeline_hours.is_some() || self.session.nhours.is_some()
+    }
+
+    /// The time under one of the `width` columns of the bars, to a round minute.
+    pub fn time_at_column(&self, column: u16, width: u16) -> Timestamp {
+        let (start, minutes) = self.timeline();
+        let width = i64::from(width.max(1));
+        let middle = (i64::from(column) * 2 + 1) * minutes / (width * 2);
+        let round = [15, 5].into_iter().find(|round| round * width <= minutes);
+        let round = round.unwrap_or(1);
+        let first = start.as_second().div_euclid(60);
+        let minute = (first + middle + round / 2).div_euclid(round) * round;
+        let last = (first + minutes - 1).div_euclid(round) * round;
+        Timestamp::from_second(minute.min(last).max(first) * 60).unwrap_or(start)
+    }
+
+    /// Show fewer hours on the timeline, or more.
+    pub fn zoom_timeline(&mut self, closer: bool) {
+        let whole = self.model.total_minutes;
+        let now = self.timeline_hours.map_or(whole, |h| i64::from(h) * 60);
+        let mut levels = TIMELINE_ZOOMS
+            .into_iter()
+            .filter(|hours| i64::from(*hours) * 60 < whole);
+        self.timeline_hours = if closer {
+            levels
+                .find(|hours| i64::from(*hours) * 60 < now)
+                .or(self.timeline_hours)
+        } else {
+            levels.rfind(|hours| i64::from(*hours) * 60 > now)
+        };
+        self.status = Some(match self.timeline_hours {
+            None => "Timeline: everything".to_string(),
+            Some(1) => "Timeline: 1 hour".to_string(),
+            Some(hours) => format!("Timeline: {hours} hours"),
+        });
+    }
+
+    /// The part of the world that a map drawn in `area` shows.
+    pub fn map_viewport(&self, area: Rect) -> Option<Viewport> {
+        let center = self.map_center.or_else(|| {
+            let location = locate_place(self.selected_place()?, self.instant());
+            Some((location.lat, location.lon))
+        });
+        Viewport::fit(area, ZOOMS[self.map_zoom], center.unwrap_or_default())
+    }
+
+    /// Zoom the map drawn in `area` in or out. What is under the cell `at` stays
+    /// there; without one, the middle does.
+    pub fn zoom_map(&mut self, area: Rect, closer: bool, at: Option<(u16, u16)>) {
+        let Some(before) = self.map_viewport(area) else {
+            return;
+        };
+        let zoom = if closer {
+            (self.map_zoom + 1).min(ZOOMS.len() - 1)
+        } else {
+            self.map_zoom.saturating_sub(1)
+        };
+        if zoom != self.map_zoom {
+            self.map_zoom = zoom;
+            let at = at.filter(|&(x, y)| before.contains(x, y));
+            if let (Some((x, y)), Some(after)) = (at, self.map_viewport(area)) {
+                self.map_center = Some(after.center_with(before.point_at(x, y), x, y));
+            }
+            self.settle_map(area);
+        }
+        self.status = Some(match ZOOMS[zoom] {
+            1 => "Map: whole world".to_string(),
+            times => format!("Map: {times}×"),
+        });
+    }
+
+    /// Move the map drawn in `area` by a number of cells.
+    pub fn pan_map(&mut self, area: Rect, columns: f64, rows: f64) {
+        if self.map_zoom == 0 {
+            self.status = Some("Zoom in with + to move the map".to_string());
+        } else if let Some(viewport) = self.map_viewport(area) {
+            self.map_center = Some(viewport.center_after(columns, rows));
+            self.settle_map(area);
+            self.status = None;
+        }
+    }
+
+    /// Forget any distance the map was asked to move beyond its edge.
+    fn settle_map(&mut self, area: Rect) {
+        if self.map_zoom == 0 {
+            self.map_center = None;
+        } else if self.map_center.is_some() {
+            self.map_center = self.map_viewport(area).map(|view| view.center());
+        }
+    }
+
+    /// Show the whole map and the whole timeline.
+    pub fn reset_zoom(&mut self) {
+        self.timeline_hours = None;
+        self.map_zoom = 0;
+        self.map_center = None;
+        self.status = None;
+    }
+
+    /// Look at a given time.
+    pub fn go_to(&mut self, instant: Timestamp) {
+        self.look_at(Some(instant));
     }
 
     /// Look at `pinned`, or return to the live clock.
@@ -237,17 +434,28 @@ impl AppState {
         self.look_at(None);
     }
 
+    /// Select the place on `row`, bringing it to the middle of a zoomed map.
+    pub fn select(&mut self, row: usize) {
+        self.selected_zone = row.min(self.display_order.len().saturating_sub(1));
+        self.map_center = None;
+        self.status = None;
+    }
+
+    /// Select a place picked from the map drawn in `area`, which stays as it is.
+    pub fn select_on_map(&mut self, row: usize, area: Rect) {
+        let center = self.map_viewport(area).map(|view| view.center());
+        self.select(row);
+        self.map_center = center.filter(|_| self.map_zoom > 0);
+    }
+
     /// Select the row above.
     pub fn focus_up(&mut self) {
-        self.selected_zone = self.selected_zone.saturating_sub(1);
-        self.status = None;
+        self.select(self.selected_zone.saturating_sub(1));
     }
 
     /// Select the row below.
     pub fn focus_down(&mut self) {
-        let last = self.display_order.len().saturating_sub(1);
-        self.selected_zone = (self.selected_zone + 1).min(last);
-        self.status = None;
+        self.select(self.selected_zone + 1);
     }
 
     /// Advance to the next sort mode, keeping the same place selected.
@@ -502,6 +710,7 @@ impl AppState {
         let mut session = self.session.clone();
         session.places.insert(insert_at, place);
         self.apply_session(session, insert_at)?;
+        self.map_center = None;
         self.status = None;
         self.autosave();
         Ok(())
@@ -523,8 +732,7 @@ impl AppState {
         }
         let row = self.selected_zone;
         self.apply_session(session, 0)?;
-        self.selected_zone = row.min(self.display_order.len() - 1);
-        self.status = None;
+        self.select(row);
         self.autosave();
         Ok(())
     }
@@ -602,11 +810,11 @@ impl AppState {
         }
     }
 
-    /// Save a display setting. Unlike [`autosave`](Self::autosave) this leaves the
-    /// places alone, so it also applies when they came from the command line.
-    fn keep_setting(&mut self, change: impl FnOnce(&mut GeneralConfig)) {
+    /// Save a setting. Unlike [`autosave`](Self::autosave) this leaves the places
+    /// alone, so it also applies when they came from the command line.
+    fn keep_setting(&mut self, change: impl FnOnce(&mut FileConfig)) {
         if let Some(store) = &mut self.store
-            && let Err(error) = store.update(|file| change(&mut file.general))
+            && let Err(error) = store.update(change)
         {
             self.status = Some(format!("{error:#}"));
         }
@@ -648,7 +856,7 @@ impl AppState {
 }
 
 /// Copy the parts of the session the user edits into the config file.
-fn record(session: &SessionConfig, file: &mut crate::config::FileConfig) {
+fn record(session: &SessionConfig, file: &mut FileConfig) {
     file.places.clone_from(&session.places);
     file.home.clone_from(&session.home);
     file.general.sort_mode = Some(session.sort_mode);

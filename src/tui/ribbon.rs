@@ -3,6 +3,8 @@
 //! No ratatui drawing here — only classification and layout math, so it can be
 //! exhaustively unit-tested.
 
+use jiff::civil::Time;
+
 use crate::core::model::MinuteClass;
 use crate::core::windows::Availability;
 
@@ -63,23 +65,21 @@ where
         .collect()
 }
 
-/// Whole-hour axis ticks: `(minute offset, local hour)` for every local hour in
-/// `0..total_minutes` that is a multiple of `label_every`.
+/// Axis ticks: `(minute offset, local time)` for every offset in `0..total_minutes`
+/// at which the local time is a multiple of `every` minutes past midnight.
 ///
-/// `local_at` maps a minute offset to a local `(hour, minute)`. Asking it for every
-/// quarter hour, rather than counting hours from the start, keeps labels right
-/// across a clock change.
-pub fn hour_ticks(
-    total_minutes: i64,
-    label_every: usize,
-    local_at: impl Fn(i64) -> (i8, i8),
-) -> Vec<(i64, i8)> {
-    (0..total_minutes)
-        .step_by(15)
-        .filter_map(|offset| match local_at(offset) {
-            (hour, 0) if (hour as usize).is_multiple_of(label_every.max(1)) => Some((offset, hour)),
-            _ => None,
-        })
+/// `local_at` maps a minute offset to a local time. Asking it for every tick that
+/// could be, rather than counting from the start, keeps labels right across a clock
+/// change.
+pub fn ticks(total_minutes: i64, every: u16, local_at: impl Fn(i64) -> Time) -> Vec<(i64, Time)> {
+    let minute = |time: Time| i64::from(time.hour()) * 60 + i64::from(time.minute());
+    // Clocks change by a multiple of this, and every tick falls on one.
+    let grain = i64::from(every.clamp(1, 15));
+    let first = (grain - minute(local_at(0)) % grain) % grain;
+    (first..total_minutes)
+        .step_by(grain as usize)
+        .map(|offset| (offset, local_at(offset)))
+        .filter(|(_, time)| minute(*time) % i64::from(every.max(1)) == 0)
         .collect()
 }
 
@@ -159,28 +159,44 @@ mod tests {
     }
 
     /// Local clock for a range starting at `start` minutes past midnight.
-    fn clock(start: i64) -> impl Fn(i64) -> (i8, i8) {
-        move |offset| {
-            let minute = (start + offset).rem_euclid(1440) as u32;
-            ((minute / 60) as i8, (minute % 60) as i8)
-        }
+    fn clock(start: i64) -> impl Fn(i64) -> Time {
+        move |offset| at((start + offset).rem_euclid(1440))
+    }
+
+    fn at(minute: i64) -> Time {
+        Time::constant((minute / 60) as i8, (minute % 60) as i8, 0, 0)
     }
 
     #[test]
-    fn hour_ticks_label_whole_hours() {
-        assert_eq!(hour_ticks(360, 2, clock(0)), [(0, 0), (120, 2), (240, 4)]);
+    fn ticks_fall_on_whole_hours() {
+        let hours = |ticks: Vec<(i64, Time)>| -> Vec<(i64, i8)> {
+            assert!(ticks.iter().all(|(_, time)| time.minute() == 0));
+            ticks.iter().map(|(at, time)| (*at, time.hour())).collect()
+        };
+        assert_eq!(
+            hours(ticks(360, 120, clock(0))),
+            [(0, 0), (120, 2), (240, 4)]
+        );
         // Starting mid-hour, and past midnight.
-        assert_eq!(hour_ticks(120, 1, clock(30)), [(30, 1), (90, 2)]);
-        assert_eq!(hour_ticks(120, 1, clock(23 * 60 + 30)), [(30, 0), (90, 1)]);
-    }
-
-    #[test]
-    fn hour_ticks_follow_a_clock_change() {
+        assert_eq!(hours(ticks(120, 60, clock(30))), [(30, 1), (90, 2)]);
+        assert_eq!(
+            hours(ticks(120, 60, clock(23 * 60 + 30))),
+            [(30, 0), (90, 1)]
+        );
         // 01:00 is followed by 03:00.
         let spring = |offset: i64| clock(0)(if offset < 120 { offset } else { offset + 60 });
         assert_eq!(
-            hour_ticks(300, 1, spring),
+            hours(ticks(300, 60, spring)),
             [(0, 0), (60, 1), (120, 3), (180, 4), (240, 5)]
         );
+    }
+
+    #[test]
+    fn ticks_can_be_closer_than_an_hour_and_start_anywhere() {
+        assert_eq!(
+            ticks(30, 10, clock(9 * 60 + 53)),
+            [(7, at(600)), (17, at(610)), (27, at(620))]
+        );
+        assert_eq!(ticks(31, 30, clock(1)), [(29, at(30))]);
     }
 }

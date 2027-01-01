@@ -59,6 +59,15 @@ pub struct WorkWindow {
     pub end_minute: u16,
 }
 
+/// Working hours to switch between unless configured otherwise: 09:00-17:00,
+/// 08:00-18:00, 10:00-19:00 and 07:00-15:00.
+pub const DEFAULT_PRESETS: [WorkWindow; 4] = [
+    WorkWindow::from_hours(9, 17),
+    WorkWindow::from_hours(8, 18),
+    WorkWindow::from_hours(10, 19),
+    WorkWindow::from_hours(7, 15),
+];
+
 impl Default for WorkWindow {
     /// 09:00-17:00.
     fn default() -> Self {
@@ -70,6 +79,13 @@ impl Default for WorkWindow {
 }
 
 impl WorkWindow {
+    const fn from_hours(start: u16, end: u16) -> Self {
+        Self {
+            start_minute: start * 60,
+            end_minute: end * 60,
+        }
+    }
+
     /// Length of one shift in minutes (1-1440).
     fn length_minutes(self) -> i32 {
         match (i32::from(self.end_minute) - i32::from(self.start_minute))

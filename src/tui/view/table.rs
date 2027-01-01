@@ -132,14 +132,15 @@ pub(super) fn has_overlap_row(state: &AppState) -> bool {
 }
 
 /// Draw the table. `framed` adds a border and a heading; without it the table takes
-/// one line per place, below a line of hours if there is room.
+/// one line per place, below a line of hours if there is room. Returns the area of
+/// the bars, and the screen line of each row in view.
 pub(super) fn render(
     buffer: &mut Buffer,
     area: Rect,
     state: &AppState,
     palette: &Palette,
     framed: bool,
-) {
+) -> (Rect, Vec<(u16, usize)>) {
     let places = state.display_order.len() as u16;
     let inner = if framed {
         Rect::new(
@@ -196,12 +197,11 @@ pub(super) fn render(
     if overlap {
         draw_overlap(buffer, inner.x, overlap_y, state, palette, &columns, &axis);
     }
-    axis.draw_markers(
-        buffer,
-        heading.then_some(inner.y),
-        body.y..overlap_y + u16::from(overlap),
-        palette,
-    );
+    let end = overlap_y + u16::from(overlap);
+    axis.draw_markers(buffer, heading.then_some(inner.y), body.y..end, palette);
+    let bars = Rect::new(axis.x, inner.y, axis.width, end - inner.y);
+    let rows = (body.y..).zip((first..first + shown).map(usize::from));
+    (bars, rows.collect())
 }
 
 fn draw_heading(
@@ -357,15 +357,16 @@ struct Axis {
 
 impl Axis {
     fn new(state: &AppState, x: u16, width: u16) -> Self {
-        let minutes = state.model.total_minutes;
-        let column = |instant| {
-            let minute = state.model.minute_of(instant)?;
-            (width > 0).then(|| (minute * i64::from(width) / minutes) as u16)
+        let (start, minutes) = state.timeline();
+        let column = |instant: Timestamp| {
+            let minute = instant.duration_since(start).as_secs().div_euclid(60);
+            let in_range = width > 0 && (0..minutes).contains(&minute);
+            in_range.then(|| (minute * i64::from(width) / minutes) as u16)
         };
         Self {
             x,
             width,
-            start: state.model.start_utc,
+            start,
             minutes,
             now: column(state.now_utc),
             pinned: state.pinned.and_then(column),
@@ -376,26 +377,33 @@ impl Axis {
         self.start + SignedDuration::from_mins(minute)
     }
 
-    /// Hours of home time, as often as fits, leaving gaps for the markers.
+    /// Times at home, as often as fits, leaving gaps for the markers.
     fn draw_hours(&self, buffer: &mut Buffer, y: u16, state: &AppState, palette: &Palette) {
         if self.width == 0 || self.minutes == 0 {
             return;
         }
-        let columns_per_hour = f64::from(self.width) * 60.0 / self.minutes as f64;
+        let columns_per_minute = f64::from(self.width) / self.minutes as f64;
         let format = state.session.clock;
-        let spacing = f64::from(format.hour_width() + 2);
-        // Steps that divide the day evenly.
-        let every = [1, 2, 3, 4, 6, 12]
+        // Steps that divide the day evenly. Less than an hour apart, they need minutes.
+        let every = [5, 10, 15, 30, 60, 120, 180, 240, 360, 720]
             .into_iter()
-            .find(|hours| *hours as f64 * columns_per_hour >= spacing)
-            .unwrap_or(24);
-        let clock = |minute| {
-            let local = state.model.home.local_time(self.instant(minute));
-            (local.hour(), local.minute())
-        };
-        for (minute, hour) in ribbon::hour_ticks(self.minutes, every, clock) {
+            .find(|every| {
+                let label = if *every < 60 {
+                    format.time_width()
+                } else {
+                    format.hour_width()
+                };
+                f64::from(*every) * columns_per_minute >= f64::from(label + 2)
+            })
+            .unwrap_or(1440);
+        let clock = |minute| state.model.home.local_time(self.instant(minute)).time();
+        for (minute, time) in ribbon::ticks(self.minutes, every, clock) {
             let column = (minute * i64::from(self.width) / self.minutes) as u16;
-            let label = format.hour(hour);
+            let label = if every < 60 {
+                format.time(time)
+            } else {
+                format.hour(time.hour())
+            };
             let end = column + label.len() as u16;
             let hidden = [self.now, self.pinned]
                 .into_iter()

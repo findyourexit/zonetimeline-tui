@@ -143,6 +143,27 @@ impl ZoneHandle {
             .find(|(_, offset)| *offset != current)
     }
 
+    /// The next time the difference between clocks here and in `other` changes, and
+    /// that difference in seconds from then on. Looks a little over a year ahead.
+    pub fn next_gap_change(&self, other: &Self, instant: Timestamp) -> Option<(Timestamp, i32)> {
+        const HORIZON: SignedDuration = SignedDuration::from_hours(400 * 24);
+        let gap = |at| self.utc_offset_seconds(at) - other.utc_offset_seconds(at);
+        let current = gap(instant);
+        let mut from = instant;
+        loop {
+            // Where both change together the gap stays, so keep looking.
+            let changes = [self, other].map(|zone| zone.next_change(from));
+            let (when, _) = changes.into_iter().flatten().min()?;
+            if when.duration_since(instant) > HORIZON {
+                return None;
+            }
+            if gap(when) != current {
+                return Some((when, gap(when)));
+            }
+            from = when;
+        }
+    }
+
     fn offset(&self, instant: Timestamp) -> Offset {
         match self {
             Self::Named(tz) => tz.to_offset(instant),

@@ -414,3 +414,81 @@ fn the_widest_range_fits_at_the_last_supported_date() {
     assert!(ComparisonModel::build(session.clone(), utc("8999-12-31T23:59:59Z")).is_ok());
     assert!(ComparisonModel::build(session, utc("9000-01-01T00:00:00Z")).is_err());
 }
+
+/// Start, tier and reach of the nearest best window from `at`.
+fn nearest(
+    session: &SessionConfig,
+    at: &str,
+    forward: bool,
+) -> Option<(Timestamp, WindowTier, usize)> {
+    let model = ComparisonModel::build(session.clone(), utc(at)).unwrap();
+    let window = model.nearest_best(forward)?;
+    assert!(window.end_utc > window.start_utc);
+    Some((window.start_utc, window.tier, window.zones_in_window))
+}
+
+#[test]
+fn the_nearest_best_window_is_of_the_best_kind_around() {
+    // Ideal from 13:00 to 16:00, with feasible hours either side to pass over.
+    let session = support::fixture_session();
+    let ideal = |start| Some((utc(start), WindowTier::Ideal, 2));
+    let from = "2026-04-01T11:30:00Z";
+    assert_eq!(nearest(&session, from, true), ideal("2026-04-01T13:00:00Z"));
+    assert_eq!(
+        nearest(&session, from, false),
+        ideal("2026-03-31T13:00:00Z")
+    );
+    // From a start, on to the next one and back to the last.
+    let from = "2026-04-01T13:00:00Z";
+    assert_eq!(nearest(&session, from, true), ideal("2026-04-02T13:00:00Z"));
+    assert_eq!(
+        nearest(&session, from, false),
+        ideal("2026-03-31T13:00:00Z")
+    );
+}
+
+#[test]
+fn a_fallback_is_used_only_when_nothing_suits_everyone() {
+    let session = support::session_with(&["Europe/London", "Europe/Berlin", "Pacific/Auckland"]);
+    let from = "2026-04-04T12:00:00Z"; // Saturday
+    let (start, tier, reach) = nearest(&session, from, true).unwrap();
+    assert_eq!((tier, reach), (WindowTier::LeastBad, 2));
+    assert_eq!(
+        start,
+        utc("2026-04-06T07:00:00Z"),
+        "London and Berlin, Monday"
+    );
+
+    let mut never = support::fixture_session();
+    never.default_days = "none".parse().unwrap();
+    assert_eq!(nearest(&never, from, true), None);
+    never.default_days = "daily".parse().unwrap();
+    never.default_window = "00:00-00:00".parse().unwrap();
+    assert_eq!(nearest(&never, from, true), None, "always on, so no start");
+}
+
+#[test]
+fn gap_changes_are_found_in_both_hemispheres() {
+    let gap = |a: &str, b: &str, at: &str| {
+        let zone = |name| parse_zone(name).unwrap();
+        zone(a).next_gap_change(&zone(b), utc(at))
+    };
+    let january = "2027-01-15T00:00:00Z";
+    let hours = |h: i32| h * 3600;
+    // New York changes two weeks before London, and Sydney a week after.
+    assert_eq!(
+        gap("America/New_York", "Europe/London", january),
+        Some((utc("2027-03-14T07:00:00Z"), hours(-4)))
+    );
+    assert_eq!(
+        gap("Australia/Sydney", "Europe/London", january),
+        Some((utc("2027-03-28T01:00:00Z"), hours(10)))
+    );
+    assert_eq!(
+        gap("Australia/Sydney", "Asia/Tokyo", january),
+        Some((utc("2027-04-03T16:00:00Z"), hours(1)))
+    );
+    // These change together, or not at all.
+    assert_eq!(gap("Europe/Berlin", "Europe/London", january), None);
+    assert_eq!(gap("Asia/Tokyo", "UTC", january), None);
+}

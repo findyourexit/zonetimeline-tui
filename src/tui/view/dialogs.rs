@@ -29,8 +29,10 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
                 ("\u{2190}/\u{2192}  h/l", "Earlier / later by one step"),
                 ("Shift \u{2190}/\u{2192}", "One hour"),
                 ("PgUp / PgDn", "One day"),
+                ("b / B", "Next / previous best time"),
                 ("g", "Go to a time or date"),
                 ("n", "Back to now"),
+                ("[ / ]", "Zoom the timeline out / in"),
                 ("t", "12-hour or 24-hour clock"),
             ],
         ),
@@ -41,6 +43,8 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
                 ("Enter", "Focus: fade the other places"),
                 ("a / x", "Add / remove"),
                 ("e", "Edit working hours and days"),
+                ("w", "Next preset of working hours"),
+                ("D", "Clock changes ahead"),
                 ("*", "Set or clear home"),
                 ("o", "Cycle sort order"),
                 ("J / K", "Move down / up (Manual)"),
@@ -50,6 +54,9 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
             "Display",
             &[
                 ("m", "Map and table / map / table"),
+                ("- / +", "Zoom the map out / in"),
+                ("Ctrl + arrows", "Move the map (or Alt)"),
+                ("0", "Reset both zooms"),
                 ("L", "Map labels: time or time zone"),
                 ("N", "Night shading on the map"),
                 ("O", "Show or hide the overlap row"),
@@ -57,7 +64,11 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
         ),
         (
             "General",
-            &[("s", "Keep this list and view"), ("q", "Quit")],
+            &[
+                ("Mouse", "Click, drag or scroll"),
+                ("s", "Keep this list and view"),
+                ("q", "Quit"),
+            ],
         ),
     ];
     let mut lines: Vec<Line> = Vec::new();
@@ -585,7 +596,7 @@ fn render_add_zone_picker(
     }
 }
 
-fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
+pub(super) fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     let popup_width = width.min(area.width.saturating_sub(2)).max(10);
     let popup_height = height.min(area.height.saturating_sub(2)).max(5);
     area.centered(

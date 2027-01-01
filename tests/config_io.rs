@@ -13,6 +13,7 @@ use zonetimeline_tui::core::model::{
     BarColor, ClockFormat, LandColor, MapLabels, SessionConfig, SortMode, ViewMode,
 };
 use zonetimeline_tui::core::place::Place;
+use zonetimeline_tui::core::windows::DEFAULT_PRESETS;
 
 /// A config a 0.4 user would have: every old key, a custom order, and UTC.
 const VERSION_1: &str = r#"
@@ -592,4 +593,27 @@ fn views_and_colours_are_read_from_the_config() {
     assert_eq!(color(10).unwrap().places[0].color, Some(10));
     assert!(color(0).is_err());
     assert!(color(11).is_err());
+}
+
+#[test]
+fn presets_and_the_mouse_can_be_configured() {
+    let text = |overlap: &str| format!("version = 2\n[overlap]\n{overlap}\n");
+    let session = merge(&[], &load(&text("")).unwrap());
+    assert_eq!(session.hours_presets, DEFAULT_PRESETS);
+    assert!(session.mouse);
+
+    let own = "hours_presets = [\"06:00-14:00\", \"22:00-06:00\"]";
+    let session = merge(&["--no-mouse"], &load(&text(own)).unwrap());
+    let presets: Vec<String> = session
+        .hours_presets
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+    assert_eq!(presets, ["06:00-14:00", "22:00-06:00"]);
+    assert!(!session.mouse);
+
+    let off = load("version = 2\n[general]\nmouse = false\n").unwrap();
+    assert!(!merge(&[], &off).mouse);
+    let error = format!("{:#}", load(&text("hours_presets = []")).unwrap_err());
+    assert!(error.contains("hours_presets"), "{error}");
 }

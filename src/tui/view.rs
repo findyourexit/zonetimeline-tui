@@ -4,6 +4,7 @@
 //! All drawing goes through [`render_to_buffer`]. [`Screen`] decides what fits;
 //! each part is then drawn into its own area.
 
+mod changes;
 mod dialogs;
 mod table;
 mod world;
@@ -22,6 +23,7 @@ use crate::core::timezones::ZoneHandle;
 use crate::core::windows::Availability;
 use crate::tui::map::locations::{Placement, locate_place};
 use crate::tui::map::solar::{self, SunDay};
+use crate::tui::map::viewport::rows_for_width;
 use crate::tui::palette::{Palette, Role};
 use crate::tui::state::AppState;
 
@@ -58,7 +60,7 @@ impl Screen {
         let small = width < FULL_WIDTH || height < FULL_HEIGHT;
         let map_only = view == ViewMode::Map
             && height >= MIN_MAP_ROWS + 3
-            && world::rows_for_width(width) >= MIN_MAP_ROWS;
+            && rows_for_width(width) >= MIN_MAP_ROWS;
         let compact = small && !map_only;
 
         // The bottom lines go first on a short screen.
@@ -77,7 +79,7 @@ impl Screen {
             let full = places.saturating_add(extra);
             let least = places.min(MIN_PLACES_WITH_MAP) + extra;
             let room = body - 1;
-            let fits = world::rows_for_width(width);
+            let fits = rows_for_width(width);
             let map = if view != ViewMode::Both || room < least + MIN_MAP_ROWS {
                 0
             } else {
@@ -114,9 +116,23 @@ impl Screen {
     }
 }
 
+/// Where things were drawn, for the mouse to find them.
+#[derive(Debug, Clone, Default)]
+pub struct Targets {
+    /// Whether the clock is live, in the top bar.
+    pub chip: Rect,
+    pub map: Option<Rect>,
+    /// Dots and labels on the map, with the row of their place.
+    pub marks: Vec<(Rect, usize)>,
+    /// The bars, with the hours above them.
+    pub bars: Rect,
+    /// Screen line and row of each place in the table.
+    pub rows: Vec<(u16, usize)>,
+}
+
 /// Render the entire UI into `buffer`, with colours suited to the terminal.
-pub fn render_to_buffer(buffer: &mut Buffer, area: Rect, state: &AppState) {
-    render_to_buffer_with_palette(buffer, area, state, &Palette::from_env());
+pub fn render_to_buffer(buffer: &mut Buffer, area: Rect, state: &AppState) -> Targets {
+    render_to_buffer_with_palette(buffer, area, state, &Palette::from_env())
 }
 
 /// Render the entire UI using an explicit [`Palette`].
@@ -125,22 +141,24 @@ pub fn render_to_buffer_with_palette(
     area: Rect,
     state: &AppState,
     palette: &Palette,
-) {
+) -> Targets {
+    let mut targets = Targets::default();
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         Paragraph::new("Window too small").render(area, buffer);
-        return;
+        return targets;
     }
     let places = state.display_order.len() as u16;
     let windows = state.model.classified_windows().len() as u16;
     let overlap = table::has_overlap_row(state);
     let screen = Screen::plan(area, state.view, places, overlap, windows);
 
-    draw_top(buffer, screen.top, state, palette);
+    targets.chip = draw_top(buffer, screen.top, state, palette);
+    targets.map = screen.map;
     if let Some(area) = screen.map {
-        world::render(buffer, area, state, palette);
+        targets.marks = world::render(buffer, area, state, palette);
     }
     if let Some(area) = screen.table {
-        table::render(buffer, area, state, palette, !screen.compact);
+        (targets.bars, targets.rows) = table::render(buffer, area, state, palette, !screen.compact);
     }
     if let Some(area) = screen.best {
         draw_best(buffer, area, state, palette);
@@ -169,9 +187,13 @@ pub fn render_to_buffer_with_palette(
     }
 
     dialogs::render_modal(buffer, area, state, palette);
+    if state.show_clock_changes {
+        changes::render(buffer, area, state, palette);
+    }
     if state.show_help {
         dialogs::render_help(buffer, area, state, palette);
     }
+    targets
 }
 
 /// Columns `text` takes up on screen.
@@ -192,8 +214,9 @@ fn fit(text: &str, columns: usize) -> String {
     cut
 }
 
-/// The date and time at home, and whether the clock is live.
-fn draw_top(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
+/// The date and time at home, and whether the clock is live. Returns where the
+/// latter is.
+fn draw_top(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) -> Rect {
     let instant = state.instant();
     let (chip, role) = match state.pinned {
         None => ("● Live".to_string(), Role::Good),
@@ -233,6 +256,7 @@ fn draw_top(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette
         parts[0] = Span::raw(" ");
     }
     buffer.set_line(area.x, area.y, &Line::from(parts), room as u16);
+    Rect::new(chip_x, area.y, chip_width, 1).intersection(area)
 }
 
 /// The best times to meet, in home time, one per line.
@@ -266,16 +290,13 @@ fn describe_window(
     palette: &Palette,
     room: usize,
 ) -> Vec<Span<'static>> {
-    let (tier, role) = match window.tier {
-        WindowTier::Ideal => ("ideal", Role::Good),
-        WindowTier::Feasible => ("feasible", Role::Caution),
-        WindowTier::LeastBad => ("fallback", Role::Muted),
+    let tier = window.tier_name();
+    let role = match window.tier {
+        WindowTier::Ideal => Role::Good,
+        WindowTier::Feasible => Role::Caution,
+        WindowTier::LeastBad => Role::Muted,
     };
-    let reach = if window.zones_in_window >= window.total_zones {
-        format!("all {}", window.total_zones)
-    } else {
-        format!("{}/{}", window.zones_in_window, window.total_zones)
-    };
+    let reach = window.reach();
     let clock = |zone: &ZoneHandle, instant| {
         let local = zone.local_time(instant);
         state.session.clock.time(local.time())
@@ -392,17 +413,11 @@ fn facts(zone: &ResolvedZone, state: &AppState, palette: &Palette) -> Vec<Vec<Sp
             gap => format!("{} from home", format_gap(gap)),
         };
         let mut fact = vec![Span::styled(word(gap(instant)), muted)];
-        let changes = [&zone.handle, home].map(|handle| handle.next_change(instant));
-        let next_gap = changes
-            .into_iter()
-            .flatten()
-            .map(|(when, _)| when)
-            .filter(|when| when.duration_since(instant) < GAP_NOTICE)
-            .filter(|when| gap(*when) != gap(instant))
-            .min();
-        if let Some(when) = next_gap {
+        let next_gap = zone.handle.next_gap_change(home, instant);
+        let soon = next_gap.filter(|(when, _)| when.duration_since(instant) < GAP_NOTICE);
+        if let Some((when, next)) = soon {
             let date = home.local_time(when).strftime("%d %b");
-            let text = format!(", {} from {date}", format_gap(gap(when)));
+            let text = format!(", {} from {date}", format_gap(next));
             fact.push(Span::styled(text, caution));
         }
         facts.push(fact);
@@ -443,11 +458,12 @@ fn draw_keys(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palett
         ("m", "view"),
         ("g", "go to"),
         ("n", "now"),
+        ("b", "best"),
         ("e", "edit"),
         ("*", "home"),
-        ("x", "remove"),
-        ("Enter", "focus"),
         ("o", sort.as_str()),
+        ("Enter", "focus"),
+        ("x", "remove"),
         ("J/K", "move"),
         ("?", "help"),
         ("q", "quit"),

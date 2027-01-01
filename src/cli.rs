@@ -48,6 +48,10 @@ pub struct Cli {
     #[arg(long, conflicts_with = "plain")]
     pub map: bool,
 
+    /// Leave the mouse to the terminal, for selecting text.
+    #[arg(long)]
+    pub no_mouse: bool,
+
     #[arg(
         long,
         help = "Hours outside work window to mark as shoulder (default: 1)"
@@ -56,7 +60,7 @@ pub struct Cli {
     pub shoulder_hours: Option<u16>,
 
     /// Reset saved places and settings to the defaults, keeping a backup.
-    #[arg(long, conflicts_with_all = ["places", "time", "nhours", "zone", "zones", "width", "plain", "map", "shoulder_hours"])]
+    #[arg(long, conflicts_with_all = ["places", "time", "nhours", "zone", "zones", "width", "plain", "map", "no_mouse", "shoulder_hours"])]
     pub reset: bool,
 
     /// Optional subcommand (e.g. `list`).
