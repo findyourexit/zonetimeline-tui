@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-01
+
 ### Added
 
 - **The map goes round.** Drag it, or press <kbd>Ctrl</kbd> or <kbd>Alt</kbd> with the left and right arrows, at any zoom. It has no edge to stop at. Before, it only moved when zoomed in.
