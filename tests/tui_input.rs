@@ -226,7 +226,7 @@ fn the_wheel_zooms_the_map_around_the_pointer() {
         let after = under(&app);
         assert!((after.0 - before.0).abs() < 1.0 && (after.1 - before.1).abs() < 1.0);
     }
-    assert!(app.text().contains("4×  0 to reset"));
+    assert!(app.screen[0].contains("Map 4×"), "{}", app.screen[0]);
     assert!(app.dot("New York").is_none(), "out of view");
     for _ in 0..9 {
         app.mouse(MouseEventKind::ScrollDown, at);
@@ -344,13 +344,12 @@ fn the_timeline_zooms_to_single_hours_and_labels_minutes() {
         hours.push(app.state.timeline_hours);
     }
     assert_eq!(hours, [Some(12), Some(6), Some(3), Some(1), Some(1)]);
-    let heading = &app.screen[usize::from(app.targets().bars.y)];
+    let border = &app.screen[usize::from(app.targets().bars.y)];
+    let hours_row = &app.screen[usize::from(app.targets().bars.y + 1)];
+    assert!(border.contains('▼'), "{border}");
+    assert!(hours_row.contains("12:10"), "{hours_row}");
     assert!(
-        heading.contains("12:10") && heading.contains('▼'),
-        "{heading}"
-    );
-    assert!(
-        app.text().contains("Best"),
+        app.text().contains("Best times to meet") && !app.text().contains("No shared hours"),
         "best times still cover the day"
     );
     app.keys("[[[[");
@@ -488,4 +487,124 @@ fn themes_switch_only_where_they_can_be_seen() {
         app.keys("T");
         assert_eq!(app.state.session.theme, *expected);
     }
+}
+
+#[test]
+fn a_tall_window_crops_the_map_by_default_and_minus_shows_the_whole_world() {
+    let mut app = App::world();
+    app.size = (90, 70);
+    app.draw();
+    let area = app.targets().map.unwrap();
+    assert!(app.state.map_viewport(area).unwrap().lon_span < 360.0);
+    assert!(!app.state.map_whole);
+
+    for _ in 0..app.state.display_order.len() {
+        let name = app.selected().to_string();
+        assert!(app.dot(&name).is_some(), "{name} is in view");
+        app.press(KeyCode::Down, KeyModifiers::NONE);
+    }
+
+    app.keys("-");
+    assert!(app.state.map_whole);
+    assert!((app.state.map_viewport(area).unwrap().lon_span - 360.0).abs() < 1e-6);
+    assert!(app.screen[0].contains("Whole map"), "{}", app.screen[0]);
+    for name in ["New York", "London", "Kolkata", "Tokyo", "Sydney"] {
+        assert!(app.dot(name).is_some(), "{name} in whole world");
+    }
+
+    app.keys("+");
+    assert!(!app.state.map_whole);
+    assert!(app.state.map_viewport(area).unwrap().lon_span < 360.0);
+
+    app.keys("-0");
+    assert!(!app.state.map_whole);
+    assert_eq!(app.state.map_zoom, 0);
+    assert!(app.state.map_viewport(area).unwrap().lon_span < 360.0);
+
+    let mut wide = App::world();
+    wide.keys("-");
+    assert!(!wide.state.map_whole);
+}
+
+#[test]
+fn moving_between_places_in_view_keeps_the_cropped_map_still() {
+    let mut app = App::new(&["Europe/London", "Europe/Berlin", "Pacific/Auckland"]);
+    app.size = (90, 70);
+    app.draw();
+    let area = app.targets().map.unwrap();
+    assert!(app.state.map_viewport(area).unwrap().lon_span < 360.0);
+    assert!(app.dot("London").is_some() && app.dot("Berlin").is_some());
+
+    let before = app.center();
+    app.press(KeyCode::Down, KeyModifiers::NONE);
+    assert_eq!(app.selected(), "Berlin");
+    let after = app.center();
+    assert!((after.0 - before.0).abs() < 1e-6 && (after.1 - before.1).abs() < 1e-6);
+}
+
+#[test]
+fn clicking_the_top_border_above_an_hour_goes_to_that_time() {
+    let mut app = App::world();
+    let bars = app.targets().bars;
+    let column = bars.width / 4;
+    let expected = app.state.time_at_column(column, bars.width);
+    assert_ne!(expected, app.state.instant());
+
+    app.click((bars.x + column, bars.y));
+    assert_eq!(app.state.pinned, Some(expected));
+    assert_eq!(app.state.selected_zone, 0, "border does not change the row");
+    let border = &app.screen[usize::from(bars.y)];
+    assert_eq!(
+        border.chars().position(|c| c == '◆'),
+        Some(usize::from(bars.x + column))
+    );
+}
+
+#[test]
+fn clicking_the_header_chip_returns_to_now_with_states_at_80_columns() {
+    let mut app = App::world();
+    app.size = (80, 24);
+    app.draw();
+    app.keys("+++M");
+    app.press(KeyCode::Enter, KeyModifiers::NONE);
+    app.keys("]]lll");
+    assert!(app.state.pinned.is_some());
+
+    let chip = app.targets().chip;
+    assert!(chip.width > 0 && chip.y == 0);
+    let chip_text: String = app.screen[0]
+        .chars()
+        .skip(usize::from(chip.x))
+        .take(usize::from(chip.width))
+        .collect();
+    assert!(
+        chip_text.starts_with('◆'),
+        "{chip_text:?} in {:?}",
+        app.screen[0]
+    );
+
+    app.click((chip.x + chip.width / 2, chip.y));
+    assert_eq!(app.state.pinned, None);
+}
+
+#[test]
+fn a_cropped_map_prefers_home_over_a_view_with_more_places() {
+    // From Los Angeles, the Pacific side has more places but not New York.
+    let mut session = support::session_with(&[
+        "America/Los_Angeles",
+        "America/New_York",
+        "Asia/Tokyo",
+        "Australia/Sydney",
+        "Pacific/Auckland",
+    ]);
+    session.home = Some(zonetimeline_tui::core::place::Place::new(
+        "America/New_York",
+    ));
+    let mut app = App::world();
+    app.state = support::state_at(session, support::fixed_now());
+    app.size = (90, 70);
+    app.draw();
+    assert_eq!(app.selected(), "Los Angeles");
+    assert!(app.dot("Los Angeles").is_some() && app.dot("New York").is_some());
+    assert!(app.dot("Tokyo").is_none(), "the other side is out of view");
 }

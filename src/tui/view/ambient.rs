@@ -11,7 +11,7 @@ use crate::core::timezones::format_utc_offset_short;
 use crate::tui::ambient::{Ambient, Entry, entries};
 use crate::tui::map::locations::locate_place;
 use crate::tui::map::solar;
-use crate::tui::map::viewport::{Viewport, rows_for_width};
+use crate::tui::map::viewport::{Viewport, whole_rows};
 use crate::tui::palette::{Palette, Role};
 use crate::tui::state::AppState;
 
@@ -62,7 +62,7 @@ pub(super) fn render(
     } else {
         CLOCK_ROWS
     };
-    let map_rows = rows_for_width(area.width).min(area.height.saturating_sub(clock_rows + 1));
+    let map_rows = whole_rows(area.width).min(area.height.saturating_sub(clock_rows + 1));
     let map_rows = if map_rows < MIN_MAP_ROWS { 0 } else { map_rows };
     let gap = u16::from(map_rows > 0);
     let mut y = area.y + area.height.saturating_sub(map_rows + gap + clock_rows) / 2;

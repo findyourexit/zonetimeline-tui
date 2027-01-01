@@ -2,7 +2,7 @@
 source: tests/tui_view.rs
 expression: "text(&world_state(), 60, 16)"
 ---
- Wed 01 Apr 2026 12:00 UTC                    ◆ Pinned -30m 
+ ztl           Wed 01 Apr 2026  12:00 UTC   ◆ -30m from now 
    UTC                            00  04  08   ◆   16  20   
 ▸● Los Angeles 05:00    ☾ -7h     ▓▒░░░░░░░░░░░│░░▒█████████
  ● New York    08:00    ☼ -4h     ░░░░░░░░░░░░░│█████████▒░░
@@ -12,7 +12,7 @@ expression: "text(&world_state(), 60, 16)"
  ● Sydney      23:00    ☾ +11h    ██████▓▒░░░░░│░░░░░░░░▒▓██
    Overlap     2/6 core           ⣤⣀⣀⣤⣤⣤⣤⣤⣤⣤⣤⣤⣤│⣤⣤⣶⣤⣤⣤⣤⣤⣤⣤⣤⣤
  Best  15:00–16:00 UTC · 1h · 4/6 · fallback                
-                                                            
+       12:00–12:30 UTC · 30m · 4/6 · fallback               
                                                             
                                                             
                                                             

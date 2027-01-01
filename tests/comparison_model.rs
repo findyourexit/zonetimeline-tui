@@ -468,6 +468,41 @@ fn a_fallback_is_used_only_when_nothing_suits_everyone() {
 }
 
 #[test]
+fn fallback_lists_every_highest_reach_run_longest_first() {
+    let session = support::session_with(&["Europe/London", "America/New_York", "Asia/Tokyo"]);
+    let model = ComparisonModel::build(session, utc("2026-01-15T06:00:00Z")).unwrap();
+    let windows = model.classified_windows();
+
+    let summary: Vec<_> = windows
+        .iter()
+        .map(|w| (w.tier, w.zones_in_window, w.start_utc, w.end_utc))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                WindowTier::LeastBad,
+                2,
+                utc("2026-01-15T13:00:00Z"),
+                utc("2026-01-15T18:00:00Z"),
+            ),
+            (
+                WindowTier::LeastBad,
+                2,
+                utc("2026-01-15T08:00:00Z"),
+                utc("2026-01-15T09:00:00Z"),
+            ),
+        ]
+    );
+
+    let nearest = model.nearest_best(true).unwrap();
+    assert!(
+        windows.contains(&nearest),
+        "nearest fallback {nearest:?} should be listed in {windows:?}"
+    );
+}
+
+#[test]
 fn gap_changes_are_found_in_both_hemispheres() {
     let gap = |a: &str, b: &str, at: &str| {
         let zone = |name| parse_zone(name).unwrap();

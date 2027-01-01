@@ -14,7 +14,7 @@ use crate::core::model::{FULL_NIGHT_SHADE, LandColor, MapLabels, ResolvedZone};
 use crate::core::timezones::{ZoneHandle, format_utc_offset_short, parse_zone};
 use crate::tui::map::locations::{Placement, ZoneLocation, locate, locate_place, wrap_lon};
 use crate::tui::map::solar::{self, SunPosition};
-use crate::tui::map::viewport::{Viewport, ZOOMS};
+use crate::tui::map::viewport::Viewport;
 use crate::tui::map::zone_grid::{CELLS_PER_DEGREE, COLUMNS, LAT_MAX, ROWS, ZoneGrid};
 use crate::tui::palette::{Capability, FADED, Palette, Role, mix, rgb};
 use crate::tui::state::AppState;
@@ -22,13 +22,19 @@ use crate::tui::state::AppState;
 /// Map rows from which labels have a second line, with the time or time zone.
 const DETAIL_LABEL_ROWS: u16 = 18;
 /// Map rows from which every place is named, not only the selected one.
-const NAME_LABEL_ROWS: u16 = 10;
+const NAME_LABEL_ROWS: u16 = 8;
 /// How much of its colour land keeps at night.
 const NIGHT_LAND: f64 = 0.5;
 /// How much of its colour land keeps when it only takes that of the closest place.
 const CLOSEST_LAND: f64 = 0.45;
 /// Share of a dot's area that must be land, in percent.
 const LAND_THRESHOLD: usize = 40;
+/// Map height from which the top and bottom rows soften into the surface behind it.
+const EDGE_FADE_MIN_ROWS: u16 = 12;
+/// Blend towards the surface background on the top and second-to-last map rows.
+const EDGE_FADE_INNER: f64 = 0.35;
+/// Blend towards the surface background on the bottom map row.
+const EDGE_FADE_OUTER: f64 = 0.70;
 
 /// Draw `map` in `area`, with the place on the row `marked` standing out. Returns
 /// where each place's dot and label are, and its row.
@@ -59,8 +65,10 @@ fn draw_land(
     let land = LandShape::in_view(map);
     let colors = zone_colors(state);
     let theme = palette.theme();
+    let surface = palette.background();
     let shade = f64::from(state.session.night_shade) / f64::from(FULL_NIGHT_SHADE);
     for y in area.top()..area.bottom() {
+        let fade = edge_fade(y, area);
         for x in area.left()..area.right() {
             let (lat, lon) = map.point_at(x, y);
             let night = 1.0 - solar::daylight(sun, lat, lon);
@@ -82,7 +90,13 @@ fn draw_land(
                     let in_focus = !state.focus || color.is_some_and(|tint| tint.focused);
                     let share = if in_focus { share } else { share * FADED };
                     let strength = share * (NIGHT_LAND + (1.0 - NIGHT_LAND) * daylight);
-                    Style::new().fg(rgb(mix(sky, land, strength))).bg(rgb(sky))
+                    let mut fg = mix(sky, land, strength);
+                    let mut bg = sky;
+                    if let Some(surface) = surface.filter(|_| fade > 0.0) {
+                        fg = mix(fg, surface, fade);
+                        bg = mix(bg, surface, fade);
+                    }
+                    Style::new().fg(rgb(fg)).bg(rgb(bg))
                 }
                 Capability::Ansi16 | Capability::Monochrome => {
                     // Dimming means night here, so only an exact match is coloured.
@@ -106,6 +120,19 @@ fn draw_land(
     }
 }
 
+/// How much a row blends towards the surface background to soften the map's edge.
+fn edge_fade(y: u16, area: Rect) -> f64 {
+    if area.height < EDGE_FADE_MIN_ROWS {
+        0.0
+    } else if y == area.bottom() - 1 {
+        EDGE_FADE_OUTER
+    } else if y == area.top() || y == area.bottom() - 2 {
+        EDGE_FADE_INNER
+    } else {
+        0.0
+    }
+}
+
 /// The place whose colour a piece of land takes.
 #[derive(Clone, Copy)]
 struct Tint {
@@ -117,6 +144,7 @@ struct Tint {
 }
 
 /// The place to colour each of the grid's zones by, or `None` to leave it neutral.
+/// Includes a final `None` entry for [`ZoneGrid::no_zone`].
 ///
 /// Among places at the same time, the one in focus wins, then the one in the very
 /// same zone, then the nearest.
@@ -138,7 +166,7 @@ fn zone_colors(state: &AppState) -> Vec<Option<Tint>> {
             )
         })
         .collect();
-    land_zones()
+    let mut colors: Vec<Option<Tint>> = land_zones()
         .iter()
         .map(|(handle, location)| {
             let offset = handle.utc_offset_seconds(instant);
@@ -163,7 +191,10 @@ fn zone_colors(state: &AppState) -> Vec<Option<Tint>> {
                 .min_by(|((a, a_far), _), ((b, b_far), _)| a.cmp(b).then(a_far.total_cmp(b_far)))?;
             (tint.exact || state.session.land_color == LandColor::Closest).then_some(tint)
         })
-        .collect()
+        .collect();
+    // Land where no time is kept stays neutral under both LandColor settings.
+    colors.resize(ZoneGrid::get().no_zone() + 1, None);
+    colors
 }
 
 /// Handle and position of each of the grid's zones.
@@ -210,11 +241,23 @@ impl LandShape {
         let grid = ZoneGrid::get();
         let (columns, rows) = (view.cells.width, view.cells.height);
         let (dots_across, dots_down) = (usize::from(columns) * 2, usize::from(rows) * 4);
+        let west = (view.west + 180.0).rem_euclid(360.0);
+        let north = (LAT_MAX - view.north).max(0.0);
+        let edge = |dot: usize, dots: usize, from: f64, degrees: f64| {
+            (from + (dot as f64 / dots as f64) * degrees) * CELLS_PER_DEGREE
+        };
         // The part of the grid that a dot covers, in cells. Never empty.
-        let span = |dot: usize, dots: usize, from: f64, degrees: f64| {
-            let edge = |dot: usize| (from + dot as f64 * degrees / dots as f64) * CELLS_PER_DEGREE;
-            let start = edge(dot) as usize;
-            start..(edge(dot + 1).ceil() as usize).max(start + 1)
+        let lon_span = |dot: usize| {
+            let start = edge(dot, dots_across, west, view.lon_span).floor() as usize;
+            let end = (edge(dot + 1, dots_across, west, view.lon_span).ceil() as usize)
+                .clamp(start + 1, start + COLUMNS);
+            start..end
+        };
+        let lat_span = |dot: usize| {
+            let start = (edge(dot, dots_down, north, view.lat_span).floor() as usize).min(ROWS - 1);
+            let end = (edge(dot + 1, dots_down, north, view.lat_span).ceil() as usize)
+                .clamp(start + 1, ROWS);
+            start..end
         };
         let mut cells = Vec::with_capacity(usize::from(columns) * usize::from(rows));
         for row in 0..usize::from(rows) {
@@ -222,16 +265,14 @@ impl LandShape {
                 let mut dots = 0u8;
                 let mut votes: Vec<(usize, usize)> = Vec::new();
                 for (dx, bits) in DOT_BITS.iter().enumerate() {
+                    let across = lon_span(column * 2 + dx);
                     for (dy, bit) in bits.iter().enumerate() {
-                        let dot = column * 2 + dx;
-                        let across = span(dot, dots_across, view.west + 180.0, view.lon_span);
-                        let dot = row * 4 + dy;
-                        let down = span(dot, dots_down, LAT_MAX - view.north, view.lat_span);
+                        let down = lat_span(row * 4 + dy);
                         let area = across.len() * down.len();
                         let mut land = 0;
                         for zone in down
                             .flat_map(|r| across.clone().map(move |c| (r, c)))
-                            .filter_map(|(r, c)| grid.zone_of_cell(r.min(ROWS - 1), c % COLUMNS))
+                            .filter_map(|(r, c)| grid.zone_of_cell(r, c % COLUMNS))
                         {
                             land += 1;
                             match votes.iter_mut().find(|(voted, _)| *voted == zone) {
@@ -308,15 +349,6 @@ fn draw_places(
         .map(|(_, _, (x, y), row)| (Rect::new(*x, *y, 1, 1), *row))
         .collect();
     let mut taken: Vec<Rect> = marks.iter().map(|(area, _)| *area).collect();
-    if map.lon_span < 360.0 {
-        let hint = format!(" {}×  0 to reset ", ZOOMS[state.map_zoom]);
-        let spot = Rect::new(area.x, area.y, width(&hint) as u16, 1).intersection(area);
-        for position in spot.positions() {
-            buffer[position].set_char(' ');
-        }
-        draw_text(buffer, spot.x, spot.y, &hint, palette.style(Role::Muted));
-        taken.push(spot);
-    }
     for (zone, _, cell, row) in &places {
         let selected = Some(*row) == marked;
         let rows = map.cells.height;

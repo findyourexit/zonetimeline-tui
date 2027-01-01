@@ -33,7 +33,7 @@ Press <kbd>?</kbd> in `ztl` for this list.
 | Key                                                             | Action                      |
 |-----------------------------------------------------------------|-----------------------------|
 | <kbd>m</kbd>                                                    | Map and table, map, table   |
-| <kbd>-</kbd> / <kbd>+</kbd>                                     | Zoom the map out / in       |
+| <kbd>-</kbd> / <kbd>+</kbd>                                     | Zoom out (whole world) / in |
 | <kbd>Ctrl</kbd> or <kbd>Alt</kbd> + arrows                      | Move a zoomed map           |
 | <kbd>0</kbd>                                                    | Reset both zooms            |
 | <kbd>L</kbd>                                                    | Map labels: time or zone    |
@@ -55,7 +55,7 @@ Press <kbd>?</kbd> in `ztl` for this list.
 | <kbd>W</kbd>                                                    | Weather: °C, °F or off      |
 | <kbd>t</kbd>                                                    | 12-hour or 24-hour clock    |
 | <kbd>T</kbd>                                                    | Next theme                  |
-| <kbd>O</kbd>                                                    | Show or hide overlap row    |
+| <kbd>O</kbd>                                                    | Show or hide overlap        |
 | <kbd>s</kbd>                                                    | Keep this list and view     |
 | <kbd>?</kbd>                                                    | Help                        |
 | <kbd>q</kbd>                                                    | Quit                        |

@@ -46,6 +46,10 @@ pub enum Role {
     Caution,
     /// A selected-row highlight in a focused pane (brighter than [`Role::Selected`]).
     SelectedActive,
+    /// Frame borders and separators (dimmer than [`Role::Muted`]).
+    Border,
+    /// Background of the top header bar.
+    Header,
 }
 
 /// Detect capability from explicit env inputs (testable).
@@ -76,8 +80,8 @@ pub type Rgb = (u8, u8, u8);
 
 /// The colours of a theme, for truecolor terminals.
 pub struct Theme {
-    /// Text and background, or `None` to keep the terminal's own.
-    base: Option<(Rgb, Rgb)>,
+    /// Text and background.
+    base: (Rgb, Rgb),
     /// One per place, indexed by its colour number less one.
     cities: [Rgb; COLORS as usize],
     /// Land where the time matches no place on the list.
@@ -90,9 +94,11 @@ pub struct Theme {
     /// Second line of a label on the map.
     pub detail: Rgb,
     muted: Rgb,
-    accent: Color,
+    border: Rgb,
+    header: Rgb,
+    accent: Rgb,
     /// Text on a background of `accent`.
-    on_accent: Color,
+    on_accent: Rgb,
     selected: Rgb,
     good: Rgb,
     caution: Rgb,
@@ -133,7 +139,7 @@ impl Theme {
 }
 
 static MIDNIGHT: Theme = Theme {
-    base: None,
+    base: (hex(0xe6eaf5), hex(0x0d1220)),
     cities: [
         hex(0x38bdf8), // sky
         hex(0xfbb024), // amber
@@ -152,8 +158,10 @@ static MIDNIGHT: Theme = Theme {
     bar: hex(0x1c1f29),
     detail: hex(0xb8c0d4),
     muted: hex(0x7a7c98),
-    accent: Color::Cyan,
-    on_accent: Color::Black,
+    border: hex(0x3e4156),
+    header: hex(0x181d2e),
+    accent: hex(0x38c9e8),
+    on_accent: hex(0x0d1220),
     selected: hex(0x3a3d4a),
     good: hex(0x2ecc71),
     caution: hex(0xd08a3a),
@@ -191,7 +199,7 @@ impl Painted {
         let background = hex(self.background);
         let (text, muted, bar) = (hex(self.text), hex(self.muted), hex(self.bar));
         let (good, caution) = (hex(self.good), hex(self.caution));
-        let (r, g, b) = hex(self.accent);
+        let accent = hex(self.accent);
         let mut cities = [(0, 0, 0); COLORS as usize];
         let mut index = 0;
         while index < cities.len() {
@@ -199,7 +207,7 @@ impl Painted {
             index += 1;
         }
         Theme {
-            base: Some((text, background)),
+            base: (text, background),
             cities,
             land: hex(self.land),
             day: hex(self.day),
@@ -207,8 +215,10 @@ impl Painted {
             bar,
             detail: text,
             muted,
-            accent: Color::Rgb(r, g, b),
-            on_accent: Color::Rgb(background.0, background.1, background.2),
+            border: blend(background, muted, 45),
+            header: blend(background, muted, 14),
+            accent,
+            on_accent: background,
             selected: hex(self.selected),
             good,
             caution,
@@ -440,10 +450,15 @@ impl Palette {
     }
 
     /// Text and background to paint everything in that has no colour of its own.
-    /// `None` leaves those to the terminal.
+    /// `Some` only in truecolor.
     pub fn base(&self) -> Option<(Color, Color)> {
-        let (text, background) = self.theme().base?;
+        let (text, background) = self.theme().base;
         (self.cap == Capability::Truecolor).then(|| (rgb(text), rgb(background)))
+    }
+
+    /// The theme's background as raw RGB, `Some` only in truecolor.
+    pub fn background(&self) -> Option<Rgb> {
+        (self.cap == Capability::Truecolor).then(|| self.theme().base.1)
     }
 
     /// Text in a place's colour. Plain in monochrome.
@@ -557,23 +572,20 @@ impl Palette {
         }
         let theme = self.theme();
         let fg = |color| Style::new().fg(rgb(color));
-        let accent = Style::new().fg(theme.accent);
+        let accent = fg(theme.accent);
         match role {
             Role::MarkerNow => fg(theme.now).add_modifier(Modifier::BOLD),
             Role::MarkerCursor => fg(theme.cursor).add_modifier(Modifier::BOLD),
             Role::Label => Style::new(),
             Role::LabelSelected | Role::Heading => accent.add_modifier(Modifier::BOLD),
-            // Without a known background, dimming is the safest way to soften it.
-            Role::KeyHint if theme.base.is_none() => accent.add_modifier(Modifier::DIM),
             Role::KeyHint => accent,
             Role::Axis | Role::PanelTitle | Role::Muted => fg(theme.muted),
-            Role::Selected => {
-                let text = theme.base.map_or(Color::White, |(text, _)| rgb(text));
-                Style::new().fg(text).bg(rgb(theme.selected))
-            }
+            Role::Border => fg(theme.border),
+            Role::Header => Style::new().bg(rgb(theme.header)),
+            Role::Selected => Style::new().fg(rgb(theme.base.0)).bg(rgb(theme.selected)),
             Role::Good => fg(theme.good),
             Role::Caution => fg(theme.caution),
-            Role::SelectedActive => Style::new().fg(theme.on_accent).bg(theme.accent),
+            Role::SelectedActive => Style::new().fg(rgb(theme.on_accent)).bg(rgb(theme.accent)),
             Role::Core | Role::Shoulder | Role::Off => unreachable!("handled by role_rgb"),
         }
     }
@@ -598,6 +610,8 @@ impl Palette {
             Role::Good => Style::new().fg(Color::Green),
             Role::Caution => Style::new().fg(Color::Yellow),
             Role::SelectedActive => Style::new().fg(Color::Black).bg(Color::Cyan),
+            Role::Border => Style::new().fg(Color::DarkGray),
+            Role::Header => Style::new(),
         }
     }
 
@@ -606,7 +620,7 @@ impl Palette {
             Role::LabelSelected | Role::MarkerNow | Role::MarkerCursor | Role::Heading => {
                 Style::new().add_modifier(Modifier::BOLD)
             }
-            Role::Axis | Role::PanelTitle | Role::KeyHint | Role::Muted => {
+            Role::Axis | Role::PanelTitle | Role::KeyHint | Role::Muted | Role::Border => {
                 Style::new().add_modifier(Modifier::DIM)
             }
             Role::Selected | Role::SelectedActive => Style::new().add_modifier(Modifier::REVERSED),
@@ -693,6 +707,8 @@ mod tests {
             Role::Good,
             Role::Caution,
             Role::SelectedActive,
+            Role::Border,
+            Role::Header,
         ] {
             let s = p.style(role);
             assert_eq!(s.fg, None, "role {role:?} set a fg in monochrome");
@@ -747,14 +763,14 @@ mod tests {
     fn every_painted_theme_is_readable() {
         for name in ThemeName::ALL {
             let theme = Theme::named(name);
-            let Some((text, background)) = theme.base else {
-                continue;
-            };
-            let Color::Rgb(r, g, b) = theme.accent else {
-                panic!("{name:?} has a named accent");
-            };
+            let (text, background) = theme.base;
             assert!(contrast(text, background) >= 7.0, "{name:?} text");
-            for color in [theme.muted, theme.now, theme.cursor, (r, g, b)] {
+            let header_contrast = contrast(theme.muted, theme.header);
+            assert!(
+                header_contrast >= 4.0,
+                "{name:?} muted on header: {header_contrast:.1}"
+            );
+            for color in [theme.muted, theme.now, theme.cursor, theme.accent] {
                 let contrast = contrast(color, background);
                 assert!(contrast >= 4.5, "{name:?} {color:02x?}: {contrast:.1}");
             }

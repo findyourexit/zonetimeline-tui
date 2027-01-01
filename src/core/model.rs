@@ -425,7 +425,7 @@ pub enum WindowTier {
     Ideal,
     /// All participants reachable (core or shoulder).
     Feasible,
-    /// Best partial overlap found when no Ideal/Feasible window exists.
+    /// Highest-reach partial overlap when no Ideal/Feasible window exists.
     LeastBad,
 }
 
@@ -711,159 +711,71 @@ fn build_minute_bitmap(
 /// Extract ranked meeting-window suggestions from the bitmap.
 ///
 /// Strategy:
-/// 1. Scan for contiguous `Ideal` runs and contiguous `Feasible` runs.
-/// 2. Sort each list by (longest first, closest midpoint to anchor, earliest).
-/// 3. If any Ideal or Feasible windows exist, return Ideal then Feasible.
-/// 4. Otherwise, find the single best `Partial` run (highest zone count,
-///    longest duration) and return it as a `LeastBad` window.
+/// 1. Scan contiguous runs of `Ideal`, `Feasible`, and highest-reach `Partial`
+///    minutes.
+/// 2. If any `Ideal` or `Feasible` windows exist, return `Ideal` then `Feasible`.
+/// 3. Otherwise, return every `Partial` run with the highest reachable zone count
+///    as `LeastBad` windows (runs with fewer zones are omitted).
+/// 4. Within each tier, sort by (longest first, closest midpoint to anchor,
+///    earliest).
 fn extract_classified_windows(
     bitmap: &[MinuteClass],
     start_utc: Timestamp,
     anchor: Timestamp,
     total_zones: usize,
 ) -> Vec<ClassifiedWindow> {
-    let mut ideal_windows = Vec::new();
-    let mut feasible_windows = Vec::new();
+    let mut ideal = Vec::new();
+    let mut feasible = Vec::new();
+    let mut fallback = Vec::new();
+    let mut best_partial = 0u8;
 
-    // --- Pass 1: Extract contiguous Ideal runs ---
-    let mut seg_start: Option<usize> = None;
-    for (i, class) in bitmap.iter().enumerate() {
-        match (seg_start, class) {
-            (None, MinuteClass::Ideal) => seg_start = Some(i),
-            (Some(_), MinuteClass::Ideal) => {}
-            (Some(s), _) => {
-                let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
-                let seg_end_utc = start_utc + SignedDuration::from_mins(i as i64);
-                ideal_windows.push(ClassifiedWindow {
-                    tier: WindowTier::Ideal,
-                    start_utc: seg_start_utc,
-                    end_utc: seg_end_utc,
-                    duration_minutes: (i - s) as i64,
-                    zones_in_window: total_zones,
-                    total_zones,
-                });
-                seg_start = None;
+    let mut at = 0;
+    for run in bitmap.chunk_by(|a, b| a == b) {
+        let len = run.len();
+        let make = |tier, zones_in_window| {
+            let seg_start_utc = start_utc + SignedDuration::from_mins(at as i64);
+            let duration_minutes = len as i64;
+            ClassifiedWindow {
+                tier,
+                start_utc: seg_start_utc,
+                end_utc: seg_start_utc + SignedDuration::from_mins(duration_minutes),
+                duration_minutes,
+                zones_in_window,
+                total_zones,
             }
-            _ => {}
-        }
-    }
-    // Handle a run that extends to the end of the bitmap
-    if let Some(s) = seg_start {
-        let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
-        let seg_end_utc = start_utc + SignedDuration::from_mins(bitmap.len() as i64);
-        ideal_windows.push(ClassifiedWindow {
-            tier: WindowTier::Ideal,
-            start_utc: seg_start_utc,
-            end_utc: seg_end_utc,
-            duration_minutes: (bitmap.len() - s) as i64,
-            zones_in_window: total_zones,
-            total_zones,
-        });
-    }
-
-    // --- Pass 2: Extract contiguous Feasible runs ---
-    seg_start = None;
-    for (i, class) in bitmap.iter().enumerate() {
-        match (seg_start, class) {
-            (None, MinuteClass::Feasible) => seg_start = Some(i),
-            (Some(_), MinuteClass::Feasible) => {}
-            (Some(s), _) => {
-                let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
-                let seg_end_utc = start_utc + SignedDuration::from_mins(i as i64);
-                feasible_windows.push(ClassifiedWindow {
-                    tier: WindowTier::Feasible,
-                    start_utc: seg_start_utc,
-                    end_utc: seg_end_utc,
-                    duration_minutes: (i - s) as i64,
-                    zones_in_window: total_zones,
-                    total_zones,
-                });
-                seg_start = None;
+        };
+        match run[0] {
+            MinuteClass::Ideal => ideal.push(make(WindowTier::Ideal, total_zones)),
+            MinuteClass::Feasible => feasible.push(make(WindowTier::Feasible, total_zones)),
+            MinuteClass::Partial(n) if n > 0 && ideal.is_empty() && feasible.is_empty() => {
+                if n > best_partial {
+                    best_partial = n;
+                    fallback.clear();
+                }
+                if n == best_partial {
+                    fallback.push(make(WindowTier::LeastBad, usize::from(n)));
+                }
             }
-            _ => {}
+            MinuteClass::Partial(_) | MinuteClass::None => {}
         }
-    }
-    if let Some(s) = seg_start {
-        let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
-        let seg_end_utc = start_utc + SignedDuration::from_mins(bitmap.len() as i64);
-        feasible_windows.push(ClassifiedWindow {
-            tier: WindowTier::Feasible,
-            start_utc: seg_start_utc,
-            end_utc: seg_end_utc,
-            duration_minutes: (bitmap.len() - s) as i64,
-            zones_in_window: total_zones,
-            total_zones,
-        });
+        at += len;
     }
 
-    // --- Ranking: longest duration first, then closest midpoint to anchor, then earliest ---
     let sort_key = |w: &ClassifiedWindow| {
         let midpoint = w.start_utc + SignedDuration::from_mins(w.duration_minutes / 2);
         let distance = midpoint.duration_since(anchor).as_mins().abs();
         (Reverse(w.duration_minutes), distance, w.start_utc)
     };
-    ideal_windows.sort_by_key(|w| sort_key(w));
-    feasible_windows.sort_by_key(|w| sort_key(w));
 
-    // Return Ideal + Feasible if any exist
-    if !ideal_windows.is_empty() || !feasible_windows.is_empty() {
-        let mut result = ideal_windows;
-        result.extend(feasible_windows);
-        return result;
+    if !ideal.is_empty() || !feasible.is_empty() {
+        ideal.sort_by_key(sort_key);
+        feasible.sort_by_key(sort_key);
+        ideal.extend(feasible);
+        ideal
+    } else {
+        fallback.sort_by_key(sort_key);
+        fallback
     }
-
-    // --- Fallback: find the single best Partial run as "LeastBad" ---
-    // Track the best segment seen so far (highest zone count, then longest)
-    let mut best_count: u8 = 0;
-    let mut best_seg: Option<(usize, usize, u8)> = None; // (start_idx, end_idx, zone_count)
-    let mut partial_start: Option<(usize, u8)> = None;
-
-    // Append a sentinel None to flush any trailing segment
-    for (i, class) in bitmap
-        .iter()
-        .chain(std::iter::once(&MinuteClass::None))
-        .enumerate()
-    {
-        match (partial_start, class) {
-            (None, MinuteClass::Partial(n)) => {
-                partial_start = Some((i, *n));
-            }
-            (Some((_s, c)), MinuteClass::Partial(n)) if *n == c => {
-                // Continue same-count segment
-            }
-            (Some((s, c)), _) => {
-                // Segment ended — keep if it's the best so far
-                if c > best_count
-                    || (c == best_count && best_seg.is_none_or(|(bs, be, _)| (i - s) > (be - bs)))
-                {
-                    best_count = c;
-                    best_seg = Some((s, i, c));
-                }
-                // Start new segment if current minute is also Partial
-                if let MinuteClass::Partial(n) = class {
-                    partial_start = Some((i, *n));
-                } else {
-                    partial_start = None;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if let Some((s, e, c)) = best_seg {
-        let seg_start_utc = start_utc + SignedDuration::from_mins(s as i64);
-        let seg_end_utc = start_utc + SignedDuration::from_mins(e as i64);
-        return vec![ClassifiedWindow {
-            tier: WindowTier::LeastBad,
-            start_utc: seg_start_utc,
-            end_utc: seg_end_utc,
-            duration_minutes: (e - s) as i64,
-            zones_in_window: c as usize,
-            total_zones,
-        }];
-    }
-
-    Vec::new()
 }
 
 /// Compute a display-order permutation for the zone rows.

@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **A framed panel under the table.** The selected place's details (work, sun, distance from home, clock changes, weather and time zone) sit on the left, and the best times to meet sit on the right, with `◆` marking the one that holds the selected time.
+- **Antarctica on the map.** Tall windows show more of the far north and south, including Antarctica (in the ambient view as well), and moving a zoomed map south reaches it in any window. Antarctica has no time of its own, so it stays grey.
+- **A taller overlap chart.** When the window has room, overlap grows up to three rows high, showing places at work more strongly than those only reachable in shoulder time, along with the count (`4/6 reach`).
+
+### Changed
+
+- **The header bar.** It now shows `ztl`, what is switched on (stock exchanges, the place in focus, map zoom, bar zoom), the selected date and time at home and in UTC, and `● Now` (formerly `Live`) or `◆ +2h from now` when moved in time. Less important parts drop out first in narrow windows.
+- **Markers on the table borders.** `▼` (now) and `◆` (the time moved to) sit on the top border so their lines no longer cover the hours. `▲` on the bottom border has the selected time next to it and labels it `now`, `ideal`, `feasible` or `fallback` when it is one; `◆` is green in an ideal time to meet and amber in a feasible or fallback one.
+- **The map fills tall windows.** After showing more of the far north and south, it zooms in, up to 3× (keeping at least a third of the world in view), framing the selected place, home if it fits, and as many others as it can. Press <kbd>-</kbd> to zoom out to the whole world, and <kbd>+</kbd> or <kbd>0</kbd> to go back.
+- **`midnight` no longer shows the terminal's own background.** The default theme now paints its own dark background, like the other themes, so the whole window has one look. This needs 24-bit colour; without it nothing changes.
+- Renamed the `vs home` column to `From Home` in the table and in the clock changes list.
+- Messages now appear on the bottom line over the keys.
+- Compact windows (under 76 columns or 13 rows) keep their plain lines without frames; narrow windows now show the map above them when tall enough.
+- When no time suits everyone, all equally good fallback times are now listed (not just the longest one), in `ztl` as well as `--json` and `--plain`.
+
 ## [0.13.0] - 2027-01-01
 
 ### Added

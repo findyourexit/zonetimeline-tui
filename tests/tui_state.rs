@@ -974,7 +974,8 @@ fn goto_box_moves_reports_errors_and_returns_to_live() {
     type_in(&mut state, "2027-07-01 09:00");
     assert!(state.modal.is_none());
     assert_eq!(state.instant(), utc("2027-07-01T09:00:00Z"));
-    assert!(rendered(&state).contains("Pinned"));
+    let text = rendered(&state);
+    assert!(text.contains("◆ +") && text.contains("from now"), "{text}");
 
     type_in(&mut state, "25:00");
     assert!(matches!(
@@ -1110,7 +1111,7 @@ fn home_sets_the_day_and_axis_and_clears_with_its_place() {
     assert_eq!(state.model.start_utc, utc("2026-04-01T04:00:00Z"));
     let text = rendered(&state);
     assert!(text.contains("New York ⌂"));
-    assert!(text.contains("Wed 01 Apr 2026 08:30 New York · 12:30 UTC"));
+    assert!(text.contains("Wed 01 Apr 2026  08:30 New York · 12:30 UTC"));
 
     state.toggle_home();
     assert_eq!(state.session.home, None);

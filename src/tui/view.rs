@@ -1,5 +1,5 @@
-//! Drawing the main screen: a top bar, the map, the table of places, the best
-//! meeting windows, a line about the selected place, and the keys.
+//! Drawing the main screen: a header bar, the map, the table of places, the info
+//! panel, and the keys.
 //!
 //! All drawing goes through [`render_to_buffer`]. [`Screen`] decides what fits;
 //! each part is then drawn into its own area.
@@ -7,12 +7,12 @@
 mod ambient;
 mod changes;
 mod dialogs;
+mod header;
+mod panel;
 mod table;
 mod world;
 
-use jiff::civil::Time;
-use jiff::tz::Offset;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -20,16 +20,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::core::alerts::format_length;
-use crate::core::model::{ClassifiedWindow, ResolvedZone, ViewMode, WindowTier};
+use crate::core::model::ViewMode;
 use crate::core::timezones::ZoneHandle;
 use crate::core::weather::Spot;
-use crate::core::windows::Availability;
-use crate::tui::map::locations::{Placement, locate_place};
-use crate::tui::map::solar::{self, SunDay};
-use crate::tui::map::viewport::rows_for_width;
+use crate::tui::map::viewport::whole_rows;
 use crate::tui::palette::{Capability, Palette, Role};
 use crate::tui::state::AppState;
-use crate::tui::weather::spot;
 
 /// Smallest terminal that anything is drawn in.
 const MIN_WIDTH: u16 = 24;
@@ -39,12 +35,14 @@ const FULL_WIDTH: u16 = 76;
 const FULL_HEIGHT: u16 = 13;
 /// Fewest rows in which the map is worth drawing.
 const MIN_MAP_ROWS: u16 = 8;
+/// Fewest columns in which a compact screen draws the map.
+const MIN_COMPACT_MAP_WIDTH: u16 = 40;
 /// Places that stay in view when the map takes space from the table.
 const MIN_PLACES_WITH_MAP: u16 = 4;
 /// Most best windows listed at once.
 const MAX_BEST_ROWS: u16 = 5;
-/// How far ahead a change in the time difference is mentioned.
-const GAP_NOTICE: SignedDuration = SignedDuration::from_hours(60 * 24);
+/// Base height of the info panel (frame included) before it grows into spare rows.
+const BASE_PANEL_ROWS: u16 = 5;
 
 /// What goes where. Parts without an area do not fit.
 #[derive(Debug, PartialEq, Eq)]
@@ -52,6 +50,7 @@ struct Screen {
     top: Rect,
     map: Option<Rect>,
     table: Option<Rect>,
+    panel: Option<Rect>,
     best: Option<Rect>,
     details: Option<Rect>,
     keys: Option<Rect>,
@@ -65,40 +64,81 @@ impl Screen {
         places: u16,
         overlap: bool,
         windows: u16,
+        panel_wanted: u16,
         show_keys: bool,
     ) -> Self {
         let Rect { width, height, .. } = area;
         let small = width < FULL_WIDTH || height < FULL_HEIGHT;
         let map_only = view == ViewMode::Map
             && height >= MIN_MAP_ROWS + 3
-            && rows_for_width(width) >= MIN_MAP_ROWS;
+            && whole_rows(width) >= MIN_MAP_ROWS;
         let compact = small && !map_only;
 
-        // The bottom lines go first on a short screen.
+        let top_rows = height.min(1);
         let keys_rows = u16::from(show_keys && height >= 8);
-        let details_rows = u16::from(height >= 6);
-        let body = height - 1 - keys_rows - details_rows;
-        let best_rows = windows.clamp(1, MAX_BEST_ROWS);
-        let (map_rows, table_rows) = if map_only {
-            (body, 0)
+        let details_rows = u16::from((map_only || compact) && height >= 6);
+        let body = height.saturating_sub(top_rows + keys_rows + details_rows);
+
+        let (map_rows, table_rows, panel_rows, best_rows) = if map_only {
+            (body, 0, 0, 0)
         } else if compact {
-            // A line of hours and the overlap row come with the places.
-            let wanted = places.saturating_add(1 + u16::from(overlap));
-            (0, wanted.min(body - u16::from(height >= 10)))
-        } else {
-            let extra = table::FRAMED_EXTRA_ROWS + u16::from(overlap);
-            let full = places.saturating_add(extra);
-            let least = places.min(MIN_PLACES_WITH_MAP) + extra;
-            let room = body - 1;
-            let fits = rows_for_width(width);
-            let map = if view != ViewMode::Both || room < least + MIN_MAP_ROWS {
-                0
+            let wanted_table = places.saturating_add(1 + u16::from(overlap));
+            let wanted_best = windows.clamp(1, MAX_BEST_ROWS);
+            let needed = wanted_table.saturating_add(wanted_best);
+            if view == ViewMode::Both
+                && width >= MIN_COMPACT_MAP_WIDTH
+                && body >= needed.saturating_add(MIN_MAP_ROWS)
+            {
+                (body - needed, wanted_table, 0, wanted_best)
             } else {
-                room.saturating_sub(full).clamp(MIN_MAP_ROWS, fits)
-            };
-            (map, full.min(room - map))
+                let table = wanted_table.min(body.saturating_sub(u16::from(height >= 10)));
+                let best = wanted_best.min(body.saturating_sub(table));
+                (0, table, 0, best)
+            }
+        } else {
+            let panel_want = panel_wanted.max(panel::MIN_ROWS);
+            let base_panel = BASE_PANEL_ROWS.min(panel_want);
+            let base_table = places.saturating_add(table::FRAMED_EXTRA_ROWS);
+            let min_overlap = u16::from(overlap);
+            let least_table = places
+                .min(MIN_PLACES_WITH_MAP)
+                .saturating_add(table::FRAMED_EXTRA_ROWS + min_overlap);
+            let can_show_map = view == ViewMode::Both
+                && body >= MIN_MAP_ROWS.saturating_add(least_table + panel::MIN_ROWS);
+            if can_show_map {
+                let min_full_table = base_table.saturating_add(min_overlap);
+                if body >= min_full_table.saturating_add(base_panel + MIN_MAP_ROWS) {
+                    let map_after_base = body - min_full_table - base_panel;
+                    let extra_panel = map_after_base
+                        .saturating_sub(14)
+                        .min(panel_want.saturating_sub(base_panel));
+                    let panel = base_panel + extra_panel;
+                    let spare = body.saturating_sub(base_table.saturating_add(panel));
+                    let full_table = base_table.saturating_add(overlap_rows(overlap, spare, true));
+                    (body - full_table - panel, full_table, panel, 0)
+                } else if body >= min_full_table.saturating_add(panel::MIN_ROWS + MIN_MAP_ROWS) {
+                    (
+                        MIN_MAP_ROWS,
+                        min_full_table,
+                        body - min_full_table - MIN_MAP_ROWS,
+                        0,
+                    )
+                } else {
+                    (
+                        MIN_MAP_ROWS,
+                        body - MIN_MAP_ROWS - panel::MIN_ROWS,
+                        panel::MIN_ROWS,
+                        0,
+                    )
+                }
+            } else {
+                let spare = body.saturating_sub(base_table.saturating_add(panel_want));
+                let full_table = base_table.saturating_add(overlap_rows(overlap, spare, false));
+                let table = full_table.min(body.saturating_sub(panel::MIN_ROWS));
+                let panel = panel_want.min(body.saturating_sub(table));
+                (0, table, panel, 0)
+            }
         };
-        let best_rows = best_rows.min(body - map_rows - table_rows);
 
         let mut y = area.y;
         let mut take = |rows: u16| {
@@ -106,12 +146,17 @@ impl Screen {
             y += rows;
             (rows > 0).then_some(part)
         };
-        let top = take(1).unwrap_or(area);
-        let (map, table, best) = (take(map_rows), take(table_rows), take(best_rows));
+        let top = take(top_rows).unwrap_or(area);
+        let (map, table, panel, best) = (
+            take(map_rows),
+            take(table_rows),
+            take(panel_rows),
+            take(best_rows),
+        );
         // The last lines stay at the bottom; any spare rows are above them. Without
         // the keys the screen is a printout, which needs no spare rows.
         if show_keys {
-            y = area.bottom() - keys_rows - details_rows;
+            y = area.bottom().saturating_sub(keys_rows + details_rows);
         }
         let mut take = |rows: u16| {
             let part = Rect::new(area.x, y, width, rows);
@@ -122,6 +167,7 @@ impl Screen {
             top,
             map,
             table,
+            panel,
             best,
             details: take(details_rows),
             keys: take(keys_rows),
@@ -130,15 +176,34 @@ impl Screen {
     }
 }
 
+/// Overlap chart rows that fit within `spare` rows left after places and panel.
+fn overlap_rows(overlap: bool, spare: u16, with_map: bool) -> u16 {
+    if !overlap {
+        return 0;
+    }
+    let (for_three, for_two) = if with_map {
+        (table::MAX_OVERLAP_ROWS + 16, 2 + 14)
+    } else {
+        (table::MAX_OVERLAP_ROWS, 2)
+    };
+    if spare >= for_three {
+        table::MAX_OVERLAP_ROWS
+    } else if spare >= for_two {
+        2
+    } else {
+        1
+    }
+}
+
 /// Where things were drawn, for the mouse to find them.
 #[derive(Debug, Clone, Default)]
 pub struct Targets {
-    /// Whether the clock is live, in the top bar.
+    /// The live/pinned chip in the header bar.
     pub chip: Rect,
     pub map: Option<Rect>,
     /// Dots and labels on the map, with the row of their place.
     pub marks: Vec<(Rect, usize)>,
-    /// The bars, with the hours above them.
+    /// The bars, with the hours above them, including both borders when framed.
     pub bars: Rect,
     /// Screen line and row of each place in the table.
     pub rows: Vec<(u16, usize)>,
@@ -195,9 +260,18 @@ fn draw(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) ->
         state.model.classified_windows().len() as u16
     };
     let overlap = table::has_overlap_row(state);
-    let screen = Screen::plan(area, state.view, places, overlap, windows, state.show_keys);
+    let panel_wanted = panel::wanted_rows(area.width, state);
+    let screen = Screen::plan(
+        area,
+        state.view,
+        places,
+        overlap,
+        windows,
+        panel_wanted,
+        state.show_keys,
+    );
 
-    targets.chip = draw_top(buffer, screen.top, state, palette);
+    targets.chip = header::render(buffer, screen.top, state, palette, screen.map);
     targets.map = screen.map;
     if let Some(area) = screen.map
         && let Some(map) = state.map_viewport(area)
@@ -208,30 +282,39 @@ fn draw(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) ->
     if let Some(area) = screen.table {
         (targets.bars, targets.rows) = table::render(buffer, area, state, palette, !screen.compact);
     }
+    if let Some(area) = screen.panel {
+        panel::render(buffer, area, state, palette);
+    }
     if let Some(area) = screen.best {
-        draw_best(buffer, area, state, palette);
+        panel::draw_best(buffer, area, state, palette);
     }
-    match &state.status {
-        // A message stands in for the details, so nothing moves to make room for it.
-        Some(status) => {
-            let area = screen.details.or(screen.best).unwrap_or(screen.top);
-            buffer.set_string(
-                area.x,
-                area.y,
-                " ".repeat(area.width.into()),
-                Style::reset(),
-            );
-            let style = palette.style(Role::Caution);
-            Paragraph::new(Span::styled(format!(" {status}"), style)).render(area, buffer);
-        }
-        None => {
-            if let Some(area) = screen.details {
-                draw_details(buffer, area, state, palette);
-            }
-        }
+    let status_area = state.status.as_ref().map(|_| {
+        screen
+            .keys
+            .or(screen.details)
+            .or(screen.best)
+            .unwrap_or(screen.top)
+    });
+    if let Some(area) = screen.details
+        && status_area != Some(area)
+    {
+        panel::draw_details(buffer, area, state, palette);
     }
-    if let Some(area) = screen.keys {
+    if let Some(area) = screen.keys
+        && status_area != Some(area)
+    {
         draw_keys(buffer, area, state, palette);
+    }
+    if let (Some(status), Some(area)) = (&state.status, status_area) {
+        let line = Rect::new(area.x, area.y, area.width, 1);
+        buffer.set_string(
+            line.x,
+            line.y,
+            " ".repeat(line.width.into()),
+            Style::reset(),
+        );
+        let style = palette.style(Role::Caution);
+        Paragraph::new(Span::styled(format!(" {status}"), style)).render(line, buffer);
     }
 
     dialogs::render_modal(buffer, area, state, palette);
@@ -297,252 +380,6 @@ fn fit(text: &str, columns: usize) -> String {
     cut
 }
 
-/// The date and time at home, and whether the clock is live. Returns where the
-/// latter is.
-fn draw_top(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) -> Rect {
-    let instant = state.instant();
-    let (chip, role) = match state.pinned {
-        None => ("● Live".to_string(), Role::Good),
-        Some(pinned) => {
-            let minutes =
-                pinned.as_second().div_euclid(60) - state.now_utc.as_second().div_euclid(60);
-            (
-                format!("◆ Pinned {}", format_delta(minutes)),
-                Role::MarkerCursor,
-            )
-        }
-    };
-    let chip_width = width(&chip) as u16;
-    let style = palette.style(role).add_modifier(Modifier::BOLD);
-    let chip_x = area.right().saturating_sub(chip_width + 1).max(area.x);
-    buffer.set_stringn(chip_x, area.y, chip, area.width.into(), style);
-
-    let home = state.model.home.local_time(instant);
-    let strong = Style::new().add_modifier(Modifier::BOLD);
-    let muted = palette.style(Role::Muted);
-    let clock = state.session.clock;
-    let time = clock.time(home.time());
-    let mut parts = vec![
-        Span::raw(home.strftime(" %a %d %b %Y ").to_string()),
-        Span::styled(time.clone(), strong),
-        Span::styled(format!(" {}", state.model.home_label), muted),
-    ];
-    if state.model.home != ZoneHandle::UTC {
-        let utc = clock.time(Offset::UTC.to_datetime(instant).time());
-        parts.push(Span::styled(format!(" · {utc} UTC"), muted));
-    }
-    let room = usize::from(chip_x.saturating_sub(area.x + 1));
-    while parts.len() > 2 && parts.iter().map(Span::width).sum::<usize>() > room {
-        parts.pop();
-    }
-    if parts.iter().map(Span::width).sum::<usize>() > room {
-        parts[0] = Span::raw(" ");
-    }
-    buffer.set_line(area.x, area.y, &Line::from(parts), room as u16);
-    Rect::new(chip_x, area.y, chip_width, 1).intersection(area)
-}
-
-/// The best times to meet, in home time, one per line.
-fn draw_best(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
-    let windows = state.model.classified_windows();
-    let muted = palette.style(Role::Muted);
-    if state.shows_exchanges() {
-        let note = [
-            "Regular hours",
-            "public holidays and half days not included",
-            "M your places",
-        ];
-        let mut shown = note.len();
-        while shown > 2 && width(&note[..shown].join(" · ")) + 1 > area.width.into() {
-            shown -= 1;
-        }
-        let text = fit(&note[..shown].join(" · "), usize::from(area.width) - 1);
-        buffer.set_string(area.x + 1, area.y, text, palette.style(Role::Caution));
-        return;
-    }
-    if windows.is_empty() {
-        buffer.set_string(area.x + 1, area.y, "Best  no shared hours", muted);
-        return;
-    }
-    let shown = windows.len().min(area.height.into());
-    for (index, (y, window)) in (area.y..).zip(&windows[..shown]).enumerate() {
-        let lead = if index == 0 { " Best  " } else { "       " };
-        let more = if index + 1 == shown && shown < windows.len() {
-            format!("   +{} more", windows.len() - shown)
-        } else {
-            String::new()
-        };
-        let room = usize::from(area.width).saturating_sub(width(lead) + width(&more));
-        let mut spans = vec![Span::styled(lead, muted)];
-        spans.extend(describe_window(window, state, palette, room));
-        spans.push(Span::styled(more, muted));
-        buffer.set_line(area.x, y, &Line::from(spans), area.width);
-    }
-}
-
-/// A meeting window in home time, and at the selected place if that fits in `room`.
-fn describe_window(
-    window: &ClassifiedWindow,
-    state: &AppState,
-    palette: &Palette,
-    room: usize,
-) -> Vec<Span<'static>> {
-    let tier = window.tier_name();
-    let role = match window.tier {
-        WindowTier::Ideal => Role::Good,
-        WindowTier::Feasible => Role::Caution,
-        WindowTier::LeastBad => Role::Muted,
-    };
-    let reach = window.reach();
-    let clock = |zone: &ZoneHandle, instant| {
-        let local = zone.local_time(instant);
-        state.session.clock.time(local.time())
-    };
-    let times = |zone: &ZoneHandle| {
-        let (start, end) = (window.start_utc, window.end_utc);
-        format!("{}–{}", clock(zone, start), clock(zone, end))
-    };
-    let home = &state.model.home;
-    let mut spans = vec![
-        Span::styled(times(home), Style::new().add_modifier(Modifier::BOLD)),
-        Span::raw(format!(" {}", state.model.home_label)),
-        Span::raw(format!(
-            " · {} · {reach} · ",
-            format_length(window.duration_minutes)
-        )),
-        Span::styled(tier, palette.style(role)),
-    ];
-    let used = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
-    if used(&spans) > room {
-        spans.remove(1); // times elsewhere on screen are home time too
-    }
-    if let Some(zone) = state.selected_place() {
-        let there = times(&zone.handle);
-        if there != times(home) {
-            let text = format!("   {there} {}", zone.label);
-            if used(&spans) + width(&text) <= room {
-                spans.push(Span::styled(text, palette.style(Role::Muted)));
-            }
-        }
-    }
-    spans
-}
-
-/// One line about the selected place. The least important facts go first when it
-/// does not fit.
-fn draw_details(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) {
-    let Some(zone) = state.selected_place() else {
-        return;
-    };
-    let mut facts = facts(zone, state, palette);
-    let length = |facts: &[Vec<Span>]| {
-        let text: usize = facts.iter().flatten().map(Span::width).sum();
-        1 + text + 3 * (facts.len() - 1)
-    };
-    while facts.len() > 1 && length(&facts) > area.width.into() {
-        facts.pop();
-    }
-    let mut spans = vec![Span::raw(" ")];
-    for (index, fact) in facts.into_iter().enumerate() {
-        if index > 0 {
-            spans.push(Span::styled(" · ", palette.style(Role::Muted)));
-        }
-        spans.extend(fact);
-    }
-    buffer.set_line(area.x, area.y, &Line::from(spans), area.width);
-}
-
-/// What there is to say about a place, most important first.
-fn facts(zone: &ResolvedZone, state: &AppState, palette: &Palette) -> Vec<Vec<Span<'static>>> {
-    let instant = state.instant();
-    let muted = palette.style(Role::Muted);
-    let caution = palette.style(Role::Caution);
-    let clock = |instant| {
-        let local = zone.handle.local_time(instant);
-        state.session.clock.time(local.time())
-    };
-    let name = palette.city(zone.color()).add_modifier(Modifier::BOLD);
-    let mut facts = vec![vec![
-        Span::styled("▸ ", name),
-        Span::styled(zone.label.clone(), name),
-    ]];
-
-    let availability = zone.availability(instant, state.shoulder_minutes());
-    let (word, role) = table::status(availability, state);
-    let next = next_change_of_work(zone, instant).map_or_else(String::new, |change| {
-        if availability == Availability::Core {
-            format!(" until {}", clock(change))
-        } else {
-            let minutes = change.duration_since(instant).as_mins();
-            let verb = if state.shows_exchanges() {
-                "opens"
-            } else {
-                "core"
-            };
-            format!(", {verb} in {}", format_length(minutes))
-        }
-    });
-    facts.push(vec![
-        Span::styled(word, palette.style(role)),
-        Span::styled(next, muted),
-    ]);
-
-    let location = locate_place(zone, instant);
-    if let Some((weather, is_current)) = weather_text(state, spot(&location), true) {
-        let style = if is_current { Style::new() } else { muted };
-        facts.push(vec![Span::styled(weather, style)]);
-    }
-    if location.placement == Placement::Geographic {
-        let today = zone.handle.local_time(instant).date();
-        let noon = zone
-            .handle
-            .instant_at(today.to_datetime(Time::midnight() + SignedDuration::from_hours(12)))
-            .unwrap_or(instant);
-        facts.push(match solar::sun_day(noon, location.lat, location.lon) {
-            SunDay::RisesAndSets(rise, set) => vec![
-                Span::styled("☼ ", caution),
-                Span::raw(clock(rise)),
-                Span::styled("  ☾ ", muted),
-                Span::raw(clock(set)),
-            ],
-            SunDay::AlwaysUp => vec![Span::styled("☼ up all day", caution)],
-            SunDay::AlwaysDown => vec![Span::styled("☾ down all day", muted)],
-        });
-    }
-
-    let home = &state.model.home;
-    if !state.is_home(zone) {
-        let gap =
-            |instant| zone.handle.utc_offset_seconds(instant) - home.utc_offset_seconds(instant);
-        let word = |gap| match gap {
-            0 => "same time as home".to_string(),
-            gap => format!("{} from home", format_gap(gap)),
-        };
-        let mut fact = vec![Span::styled(word(gap(instant)), muted)];
-        let next_gap = zone.handle.next_gap_change(home, instant);
-        let soon = next_gap.filter(|(when, _)| when.duration_since(instant) < GAP_NOTICE);
-        if let Some((when, next)) = soon {
-            let date = home.local_time(when).strftime("%d %b");
-            let text = format!(", {} from {date}", format_gap(next));
-            fact.push(Span::styled(text, caution));
-        }
-        facts.push(fact);
-    }
-
-    if let Some((when, offset)) = zone.handle.next_change(instant) {
-        let shift = offset - zone.handle.utc_offset_seconds(instant);
-        let date = zone.handle.local_time(when).strftime("%a %d %b %Y");
-        facts.push(vec![Span::styled(
-            format!("clocks {} {date}", format_gap(shift)),
-            muted,
-        )]);
-    }
-    if let Some(iana) = zone.handle.name() {
-        facts.push(vec![Span::styled(iana.to_string(), muted)]);
-    }
-    facts
-}
-
 /// The weather at `spot` as it is now, and whether to make it stand out. `None` if it
 /// is not shown, or there is no such place. In full it has the unit, and says why there
 /// is no weather or how old it is.
@@ -568,17 +405,6 @@ fn weather_text(state: &AppState, spot: Option<Spot>, in_full: bool) -> Option<(
         }
     }
     Some((text, report.age.is_none() && state.pinned.is_none()))
-}
-
-/// When work next starts at a place, or ends if someone is at work. `None` if that
-/// is more than a week away.
-fn next_change_of_work(zone: &ResolvedZone, instant: Timestamp) -> Option<Timestamp> {
-    let at_work = |instant| zone.availability(instant, 0) == Availability::Core;
-    let now = at_work(instant);
-    let minute = Timestamp::from_second(instant.as_second().div_euclid(60) * 60).ok()?;
-    (1..=8 * 24 * 60)
-        .map(|ahead| minute + SignedDuration::from_mins(ahead))
-        .find(|later| at_work(*later) != now)
 }
 
 /// Keys, most useful first. Those before the last two go when space runs out.
@@ -648,4 +474,137 @@ fn format_delta(minutes: i64) -> String {
 /// A signed time difference in seconds, e.g. `+5h30m`.
 fn format_gap(seconds: i32) -> String {
     format_delta(i64::from(seconds) / 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts(screen: &Screen) -> Vec<Rect> {
+        [
+            Some(screen.top),
+            screen.map,
+            screen.table,
+            screen.panel,
+            screen.best,
+            screen.details,
+            screen.keys,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    #[test]
+    fn screen_plan_never_overflows_area() {
+        for width in [MIN_WIDTH, 40, 50, 60, 75, 76, 80, 120, 200] {
+            for height in [MIN_HEIGHT, 6, 8, 10, 12, 13, 16, 20, 24, 40, 50, 60, 90] {
+                let area = Rect::new(2, 1, width, height);
+                for view in [ViewMode::Both, ViewMode::Map, ViewMode::Table] {
+                    for places in [0, 1, 4, 6, 20] {
+                        for overlap in [false, true] {
+                            for show_keys in [false, true] {
+                                for panel_wanted in [5, 8] {
+                                    let screen = Screen::plan(
+                                        area,
+                                        view,
+                                        places,
+                                        overlap,
+                                        5,
+                                        panel_wanted,
+                                        show_keys,
+                                    );
+                                    let mut prev_bottom = area.y;
+                                    for part in parts(&screen) {
+                                        assert!(part.x == area.x && part.width == area.width);
+                                        assert!(part.y >= prev_bottom);
+                                        assert!(part.bottom() <= area.bottom());
+                                        prev_bottom = part.bottom();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn standard_terminal_shows_all_five_parts() {
+        let area = Rect::new(0, 0, 80, 24);
+        let screen = Screen::plan(area, ViewMode::Both, 6, true, 3, 7, true);
+        assert!(!screen.compact);
+        assert_eq!(screen.map.unwrap().height, 8);
+        assert_eq!(screen.table.unwrap().height, 10);
+        assert_eq!(screen.panel.unwrap().height, 4);
+        assert!(screen.keys.is_some());
+        assert!(screen.details.is_none());
+        assert!(screen.best.is_none());
+    }
+
+    #[test]
+    fn panel_grows_with_room_in_both_and_table_views() {
+        let area = Rect::new(0, 0, 80, 40);
+        let both = Screen::plan(area, ViewMode::Both, 6, true, 5, 8, true);
+        assert_eq!(both.panel.unwrap().height, 8);
+        assert_eq!(both.table.unwrap().height, 12);
+        assert_eq!(both.map.unwrap().height, 18);
+
+        // Panel growth takes precedence over the 2nd overlap row while map stays >= 14.
+        let tight = Screen::plan(Rect::new(0, 0, 80, 33), ViewMode::Both, 6, true, 5, 7, true);
+        assert_eq!(tight.panel.unwrap().height, 7);
+        assert_eq!(tight.table.unwrap().height, 10);
+        assert_eq!(tight.map.unwrap().height, 14);
+
+        let table = Screen::plan(area, ViewMode::Table, 6, true, 5, 8, true);
+        assert!(table.map.is_none());
+        assert_eq!(table.table.unwrap().height, 12);
+        assert_eq!(table.panel.unwrap().height, 8);
+    }
+
+    #[test]
+    fn tall_full_screens_have_no_void_between_parts() {
+        for (width, height) in [(80, 60), (100, 70), (200, 60)] {
+            let area = Rect::new(0, 0, width, height);
+            let screen = Screen::plan(area, ViewMode::Both, 6, true, 3, 7, true);
+            let map = screen.map.unwrap();
+            let table = screen.table.unwrap();
+            let panel = screen.panel.unwrap();
+            let keys = screen.keys.unwrap();
+            assert_eq!(screen.top.bottom(), map.y);
+            assert_eq!(map.bottom(), table.y);
+            assert_eq!(table.bottom(), panel.y);
+            assert_eq!(panel.bottom(), keys.y);
+            assert_eq!(keys.bottom(), area.bottom());
+        }
+    }
+
+    #[test]
+    fn tall_slim_compact_screens_show_map_without_void() {
+        for (width, height) in [(75, 90), (60, 50), (50, 40)] {
+            let area = Rect::new(0, 0, width, height);
+            let screen = Screen::plan(area, ViewMode::Both, 6, true, 3, 7, true);
+            assert!(screen.compact);
+            let map = screen.map.unwrap();
+            let table = screen.table.unwrap();
+            let best = screen.best.unwrap();
+            let details = screen.details.unwrap();
+            let keys = screen.keys.unwrap();
+            assert!(screen.panel.is_none());
+            assert_eq!(screen.top.bottom(), map.y);
+            assert_eq!(map.bottom(), table.y);
+            assert_eq!(table.bottom(), best.y);
+            assert_eq!(best.bottom(), details.y);
+            assert_eq!(details.bottom(), keys.y);
+            assert_eq!(keys.bottom(), area.bottom());
+
+            let table_only = Screen::plan(area, ViewMode::Table, 6, true, 3, 7, true);
+            assert!(table_only.map.is_none());
+        }
+
+        let short = Screen::plan(Rect::new(0, 0, 60, 16), ViewMode::Both, 6, true, 3, 7, true);
+        assert!(short.compact);
+        assert!(short.map.is_none());
+    }
 }

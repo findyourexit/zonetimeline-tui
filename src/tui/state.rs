@@ -26,7 +26,7 @@ use crate::core::windows::{Schedule, Weekdays, WorkHours, WorkWindow};
 use crate::online::{self, Reply};
 use crate::tui::ambient::{Ambient, entries};
 use crate::tui::forms::{Modal, OnlineSearch, Pane, TIME_SLOTS, matches, time_slot_index_for_time};
-use crate::tui::map::locations::locate_place;
+use crate::tui::map::locations::{locate_place, wrap_lon};
 use crate::tui::map::viewport::{Viewport, ZOOMS};
 use crate::tui::weather::{Report, Reports, spot};
 
@@ -90,6 +90,8 @@ pub struct AppState {
     pub timeline_hours: Option<u16>,
     /// How far the map is zoomed in, as an index into [`ZOOMS`].
     pub map_zoom: usize,
+    /// Whether the map is zoomed out past its default to show the whole world.
+    pub map_whole: bool,
     /// Where the map has been moved to, as latitude and longitude. `None` keeps the
     /// selected place in the middle.
     pub map_center: Option<(f64, f64)>,
@@ -130,6 +132,7 @@ impl AppState {
             show_keys: true,
             timeline_hours: None,
             map_zoom: 0,
+            map_whole: false,
             map_center: None,
             status: None,
             modal: None,
@@ -670,13 +673,92 @@ impl AppState {
         });
     }
 
+    /// Whether the default (zoom 1) map in `area` crops longitude.
+    pub fn default_map_is_cropped(&self, area: Rect) -> bool {
+        Viewport::fit(area, ZOOMS[0], (0.0, 0.0)).is_some_and(|view| view.is_cropped())
+    }
+
     /// The part of the world that a map drawn in `area` shows.
     pub fn map_viewport(&self, area: Rect) -> Option<Viewport> {
+        if self.map_zoom == 0 && self.map_whole {
+            return Viewport::whole(area);
+        }
+        if self.map_zoom == 0 && self.map_center.is_none() {
+            let probe = Viewport::fit(area, ZOOMS[0], (0.0, 0.0))?;
+            if !probe.is_cropped() {
+                return Some(probe);
+            }
+            let mid = self.best_cropped_longitude(probe.lon_span);
+            return Viewport::fit(area, ZOOMS[0], (0.0, mid));
+        }
         let center = self.map_center.or_else(|| {
             let location = locate_place(self.selected_place()?, self.instant());
             Some((location.lat, location.lon))
         });
         Viewport::fit(area, ZOOMS[self.map_zoom], center.unwrap_or_default())
+    }
+
+    /// Choose the middle longitude for a cropped default map: keeps the selected
+    /// place within a 10% margin, then home if it can be, then as many others as
+    /// possible, and stays steady when selection moves among places already in view.
+    fn best_cropped_longitude(&self, lon_span: f64) -> f64 {
+        let instant = self.instant();
+        let lons: Vec<f64> = self
+            .display_order
+            .iter()
+            .map(|&index| locate_place(&self.model.zones[index], instant).lon)
+            .collect();
+        if lons.is_empty() {
+            return 0.0;
+        }
+        let selected_lon = self
+            .selected_place()
+            .map(|zone| locate_place(zone, instant).lon);
+        let half = lon_span / 2.0;
+        let selected_limit = half - lon_span * 0.1;
+        let home_lon = self
+            .display_order
+            .iter()
+            .map(|&index| &self.model.zones[index])
+            .find(|zone| zone.handle == self.model.home)
+            .map(|zone| locate_place(zone, instant).lon);
+        let mut best: Option<((bool, usize), f64, f64)> = None;
+
+        for step in 0..72 {
+            let cand = -180.0 + f64::from(step) * 5.0;
+            if let Some(sel) = selected_lon
+                && wrap_lon(sel - cand).abs() > selected_limit + 1e-9
+            {
+                continue;
+            }
+            let mut count = 0usize;
+            let mut sin_sum = 0.0f64;
+            let mut cos_sum = 0.0f64;
+            for &lon in &lons {
+                if wrap_lon(lon - cand).abs() < half {
+                    count += 1;
+                    let rad = lon.to_radians();
+                    sin_sum += rad.sin();
+                    cos_sum += rad.cos();
+                }
+            }
+            let circ_mid = if sin_sum.hypot(cos_sum) > 1e-9 {
+                sin_sum.atan2(cos_sum).to_degrees()
+            } else {
+                0.0
+            };
+            let gap = wrap_lon(cand - circ_mid).abs();
+            let shows_home =
+                home_lon.is_some_and(|lon| wrap_lon(lon - cand).abs() <= selected_limit + 1e-9);
+            let rank = (shows_home, count);
+            let better = best.is_none_or(|(best_rank, best_gap, _)| {
+                rank > best_rank || (rank == best_rank && gap < best_gap - 1e-9)
+            });
+            if better {
+                best = Some((rank, gap, cand));
+            }
+        }
+        best.map_or(selected_lon.unwrap_or(0.0), |(_, _, cand)| cand)
     }
 
     /// Zoom the map drawn in `area` in or out. What is under the cell `at` stays
@@ -685,6 +767,22 @@ impl AppState {
         let Some(before) = self.map_viewport(area) else {
             return;
         };
+        let default_cropped = self.default_map_is_cropped(area);
+        if !closer && self.map_zoom == 0 {
+            if default_cropped {
+                self.map_whole = true;
+            }
+            self.map_center = None;
+            self.status = Some("Map: whole world".to_string());
+            return;
+        }
+        if closer && self.map_zoom == 0 && self.map_whole {
+            self.map_whole = false;
+            if default_cropped {
+                self.status = Some("Map: fills the window".to_string());
+                return;
+            }
+        }
         let zoom = if closer {
             (self.map_zoom + 1).min(ZOOMS.len() - 1)
         } else {
@@ -699,6 +797,7 @@ impl AppState {
             self.settle_map(area);
         }
         self.status = Some(match ZOOMS[zoom] {
+            1 if default_cropped => "Map: fills the window".to_string(),
             1 => "Map: whole world".to_string(),
             times => format!("Map: {times}×"),
         });
@@ -728,6 +827,7 @@ impl AppState {
     pub fn reset_zoom(&mut self) {
         self.timeline_hours = None;
         self.map_zoom = 0;
+        self.map_whole = false;
         self.map_center = None;
         self.status = None;
     }
@@ -808,9 +908,11 @@ impl AppState {
 
     /// Select a place picked from the map drawn in `area`, which stays as it is.
     pub fn select_on_map(&mut self, row: usize, area: Rect) {
-        let center = self.map_viewport(area).map(|view| view.center());
+        let view = self.map_viewport(area);
         self.select(row);
-        self.map_center = center.filter(|_| self.map_zoom > 0);
+        self.map_center = view
+            .filter(|view| self.map_zoom > 0 || view.is_cropped())
+            .map(|view| view.center());
     }
 
     /// Select the row above.
