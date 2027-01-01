@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `cargo install zonetimeline-tui` gets new versions again. 0.10.0 was too large for crates.io because of the demo images.
+
 ## [0.10.0] - 2027-01-01
 
 ### Added
