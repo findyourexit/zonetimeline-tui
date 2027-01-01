@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Getting ready for 1.0. The README now says what will stay the same from then on.
+
+### Added
+
+- **Shell completions.** `ztl completions zsh` prints them, and likewise for `bash`, `fish`, `elvish` and `powershell`. Homebrew installs them for you.
+- **Homebrew on Linux.** `brew install findyourexit/tap/ztl` works there too.
+- A warning about settings in the config that `ztl` doesn't know, such as a misspelled one. They used to be ignored without a word.
+
+### Changed
+
+- Shoulder time can be at most 24 hours. Very large values used to give wrong results.
+
+### Fixed
+
+- `ztl list` no longer crashes when what reads it stops early, as `head` does.
+- The Homebrew steps in the README. Homebrew now refuses `brew install ztl` for a tap you haven't trusted, but accepts the full name.
+
 ## [0.11.0] - 2027-01-01
 
 ### Added

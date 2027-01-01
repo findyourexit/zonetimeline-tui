@@ -28,7 +28,7 @@ use crate::config_edit;
 use crate::core::alerts::Alert;
 use crate::core::model::{
     AmbientMap, BarColor, ClockFormat, DEFAULT_STEP_MINUTES, FULL_NIGHT_SHADE, LandColor,
-    MapLabels, SessionConfig, SortMode, ThemeName, ViewMode,
+    MAX_SHOULDER_HOURS, MapLabels, SessionConfig, SortMode, ThemeName, ViewMode,
 };
 use crate::core::place::{COLORS, Place};
 use crate::core::timezones::parse_zone;
@@ -336,8 +336,14 @@ pub fn locate_config(explicit: Option<PathBuf>, roots: &ConfigRoots) -> ConfigSo
 
 /// Read, convert and validate the config file. Returns defaults when there is none.
 pub fn load_file_config(source: &ConfigSource) -> Result<FileConfig> {
+    load_config(source).map(|(file, _)| file)
+}
+
+/// The same, with the settings in the file that mean nothing to this version, such as
+/// `thme (general)`. They may be misspelled, or from a newer one.
+pub fn load_config(source: &ConfigSource) -> Result<(FileConfig, Vec<String>)> {
     let Some(path) = source.load_path.as_ref().filter(|path| path.exists()) else {
-        return Ok(FileConfig::default());
+        return Ok(Default::default());
     };
     let raw = fs::read_to_string(path)
         .with_context(|| format!("failed to read config file {}", path.display()))?;
@@ -350,11 +356,29 @@ fn is_version_1(raw: &str) -> bool {
         .is_ok_and(|table| !table.contains_key("version"))
 }
 
-fn parse_config(raw: &str) -> Result<FileConfig> {
-    let file = if is_version_1(raw) {
+/// The section and name of an unknown setting, from a path such as `places.0.huors`.
+fn describe_unknown(path: &str) -> String {
+    let is_name = |part: &&str| *part != "?" && part.parse::<usize>().is_err();
+    let mut parts: Vec<&str> = path.split('.').filter(is_name).collect();
+    let name = parts.pop().unwrap_or(path);
+    if parts.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} ({})", parts.join("."))
+    }
+}
+
+fn parse_config(raw: &str) -> Result<(FileConfig, Vec<String>)> {
+    let mut unknown = Vec::new();
+    let file: FileConfig = if is_version_1(raw) {
         toml::from_str::<FileConfigV1>(raw)?.try_into()?
     } else {
-        toml::from_str::<FileConfig>(raw)?
+        serde_ignored::deserialize(toml::Deserializer::parse(raw)?, |path| {
+            let setting = describe_unknown(&path.to_string());
+            if !unknown.contains(&setting) {
+                unknown.push(setting);
+            }
+        })?
     };
     if file.version != CONFIG_VERSION {
         bail!(
@@ -381,6 +405,9 @@ fn parse_config(raw: &str) -> Result<FileConfig> {
     {
         bail!("night_shade must be between 0 and {FULL_NIGHT_SHADE}");
     }
+    if file.overlap.shoulder_hours > MAX_SHOULDER_HOURS {
+        bail!("shoulder_hours must be between 0 and {MAX_SHOULDER_HOURS}");
+    }
     if file
         .overlap
         .hours_presets
@@ -397,7 +424,7 @@ fn parse_config(raw: &str) -> Result<FileConfig> {
             bail!("color must be between 1 and {COLORS}");
         }
     }
-    Ok(file)
+    Ok((file, unknown))
 }
 
 /// The config file as last read or written, and whether it may be written.

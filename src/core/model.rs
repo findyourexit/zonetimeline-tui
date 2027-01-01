@@ -260,6 +260,9 @@ impl AmbientMap {
     }
 }
 
+/// Most shoulder time on each side of a shift. Any more would change nothing.
+pub const MAX_SHOULDER_HOURS: u16 = 24;
+
 /// Night shading at full strength, in percent.
 pub const FULL_NIGHT_SHADE: u8 = 100;
 

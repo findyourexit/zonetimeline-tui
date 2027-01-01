@@ -21,7 +21,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 ```
 
-CI runs these checks on every pull request, plus dependency auditing, coverage collection, macOS and Windows tests, and generated map-data drift detection.
+CI runs these checks on every pull request, plus tests on Rust 1.88, the size of the package, dependency auditing, coverage collection, macOS and Windows tests, and generated map-data drift detection.
 
 ## Pull Requests
 

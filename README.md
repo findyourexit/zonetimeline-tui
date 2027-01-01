@@ -8,9 +8,9 @@
 [![Release](https://img.shields.io/github/v/release/findyourexit/zonetimeline-tui)](https://github.com/findyourexit/zonetimeline-tui/releases)
 [![License](https://img.shields.io/github/license/findyourexit/zonetimeline-tui)](https://opensource.org/licenses/MIT)
 
-A terminal tool for visually comparing time zones — built for distributed teams.
+A world clock for the terminal that finds the best times to meet.
 
-See at a glance where working hours overlap across zones, find meeting slots without mental arithmetic, and manage your zone list interactively. Ships as a single binary with both a rich TUI and a plain-text mode for scripts and pipes.
+See what time it is for everyone, on a map and in a table, and where your working hours overlap. Move to any time or date, set alerts, or leave a big clock on a spare screen. `ztl` is a single program that works offline, with output for scripts and status bars.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/findyourexit/zonetimeline-tui/main/assets/demo.gif" alt="Zone Timeline TUI — a world map above a table of places, each with its local time and working hours" width="800" />
@@ -21,11 +21,10 @@ See at a glance where working hours overlap across zones, find meeting slots wit
 ### Install It
 
 <details>
-<summary><strong>Homebrew (macOS)</strong></summary>
+<summary><strong>Homebrew (macOS and Linux)</strong></summary>
 
 ```bash
-brew tap findyourexit/tap
-brew install ztl
+brew install findyourexit/tap/ztl
 ```
 
 </details>
@@ -45,11 +44,12 @@ Archives are provided for:
 <details>
 <summary><strong>Build It Yourself</strong></summary>
 
-### Source Build
 Requires Rust 1.88 or newer.
 
+### From crates.io
+
 ```bash
-cargo install --locked --git https://github.com/findyourexit/zonetimeline-tui
+cargo install --locked zonetimeline-tui
 ```
 
 ### Local Build
@@ -98,13 +98,14 @@ ztl list
 | `--no-mouse`      | Leave the mouse to the terminal         |
 | `--reset`         | Restore the default places and settings |
 | `list`            | Print supported timezone names and exit |
+| `completions`     | Print completions for your shell        |
 
 - A place is a city (`Naples`, `"Portland, Maine"`), a timezone (`Europe/London`) or an offset (`UTC+5:30`). Put a name of your own in front with `=`. `--zones` and `--zone` accept the same.
 - `--time` is interpreted in UTC and accepts both `HH` and `HH:MM`.
 - An explicit time is applied to the current UTC date. The TUI opens there, and <kbd>n</kbd> returns to now.
 - `--nhours` shows that many hours centred on the time you are looking at. Without it, the TUI shows the whole day at home and `--plain` shows 24 hours.
 - `--width` sets the plain-text output width in columns.
-- `--shoulder-hours` controls how many hours outside the work window are marked as shoulder time (default: 1).
+- `--shoulder-hours` controls how many hours before and after work are marked as shoulder time, up to 24 (default: 1).
 
 ### The Main Screen
 
@@ -366,6 +367,23 @@ ztl --json | jq '.time as $now | [.best_times[] | select(.start > $now)][0]'
 
 `ztl --once` prints the main screen as it is now. It fills the terminal, or 120 columns by 40 rows when piped. `--size 100x30` sets a size of your own, and `--map` prints the map alone.
 
+### Shell Completions
+
+Homebrew installs these for you. Otherwise, pick your shell:
+
+```bash
+# zsh, in a folder listed in $fpath
+ztl completions zsh > "${fpath[1]}/_ztl"
+
+# bash
+ztl completions bash > ~/.local/share/bash-completion/completions/ztl
+
+# fish
+ztl completions fish > ~/.config/fish/completions/ztl.fish
+```
+
+`elvish` and `powershell` work too.
+
 ## Configuration
 
 The primary config path is `<platform-config-dir>/zonetimeline-tui/config.toml`. A legacy fallback at `<platform-config-dir>/zonetimeline/config` is also supported.
@@ -378,6 +396,7 @@ Config discovery is asymmetric by design:
 - Changes to your places, home, sort order, default working hours, clock, theme, map labels, alerts, ambient map, weather, night shading and overlap row are saved as you make them. Your comments and layout in the file are kept.
 - Places given on the command line are for that session. Press <kbd>s</kbd> to keep them.
 - If the file has an error, the TUI opens with the defaults and never overwrites it.
+- Settings that `ztl` doesn't know are ignored and kept, with a warning in case one is misspelled.
 - `--reset` restores the defaults and keeps the old file as `config.toml.bak`.
 
 If no places are provided via CLI or config, a default set is used: `UTC`, `local`, `America/New_York`, `Europe/London`.
@@ -447,6 +466,17 @@ days = "Sun-Thu"
 ### Upgrading from 0.4
 
 Configs from 0.4 and earlier are converted when read. The first change you make saves the new format and keeps the original as `config.toml.bak`. Earlier versions of `ztl` can't read the new format and will show their default zones; to go back, restore the backup.
+
+## What Stays the Same
+
+From version 1.0, these keep working until 2.0:
+
+- **Command-line options** and what they mean.
+- **Your config file.** Settings keep their names and meanings, and files from before 0.5.0 are still converted.
+- **`--json`.** Fields may be added. `format` changes if anything else does.
+- **Keys.** New ones may appear; those listed above keep what they do.
+
+Use `--json` in scripts: the layout of the screen and of the other output may change. So may the Rust library inside the package, which is only there for `ztl` itself. A newer version may need a newer Rust to build.
 
 ## Development
 

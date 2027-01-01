@@ -8,14 +8,14 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use anyhow::Result;
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use jiff::Timestamp;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use crate::cli::{Cli, Command, Output};
 use crate::config::{
-    ConfigRoots, FileConfig, Store, load_file_config, locate_config, merge_with_cli, reset_config,
+    ConfigRoots, FileConfig, Store, load_config, locate_config, merge_with_cli, reset_config,
 };
 use crate::core::model::{ComparisonModel, SessionConfig, compute_display_order};
 use crate::core::timezones::all_timezones;
@@ -32,15 +32,20 @@ const PRINT_SIZE: (u16, u16) = (120, 40);
 
 /// Run the application.
 ///
-/// Handles `list` and `--reset` directly, otherwise builds a [`ComparisonModel`]
+/// Handles subcommands and `--reset` directly, otherwise builds a [`ComparisonModel`]
 /// from config + CLI and prints it or opens it in the TUI.
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
 
-    if matches!(cli.command, Some(Command::List)) {
-        for timezone in all_timezones() {
-            println!("{timezone}");
-        }
+    if let Some(command) = &cli.command {
+        print(&match command {
+            Command::List => all_timezones().join("\n") + "\n",
+            Command::Completions { shell } => {
+                let mut script = Vec::new();
+                clap_complete::generate(*shell, &mut Cli::command(), "ztl", &mut script);
+                String::from_utf8(script)?
+            }
+        })?;
         return Ok(());
     }
 
@@ -56,10 +61,12 @@ pub fn run() -> Result<()> {
     }
 
     let session_only = !(cli.places.is_empty() && cli.zones.is_empty() && cli.zone.is_empty());
-    let (file, store, load_error) = match load_file_config(&source) {
-        Ok(file) => {
+    let (file, store, notice) = match load_config(&source) {
+        Ok((file, unknown)) => {
+            let notice = (!unknown.is_empty())
+                .then(|| format!("Unknown settings in the config: {}", unknown.join(", ")));
             let store = Store::new(source, file.clone(), session_only);
-            (file, store, None)
+            (file, store, notice)
         }
         // A script should fail; a person can carry on with the defaults.
         Err(error) if cli.output().is_some() || !stdout().is_terminal() => return Err(error),
@@ -78,6 +85,11 @@ pub fn run() -> Result<()> {
     let output = cli
         .output()
         .or_else(|| session.plain.then_some(Output::Plain));
+    if output.is_some()
+        && let Some(notice) = &notice
+    {
+        eprintln!("ztl: {notice}");
+    }
     // The TUI switches to exchanges itself, so that it can switch back.
     if cli.exchanges && output.is_some() {
         session = session.with_exchanges();
@@ -100,7 +112,7 @@ pub fn run() -> Result<()> {
     if cli.ambient {
         state.open_ambient();
     }
-    state.status = load_error;
+    state.status = notice;
     crate::tui::app::run(state)
 }
 

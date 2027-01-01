@@ -4,14 +4,19 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, value_parser};
+use clap_complete::Shell;
 use jiff::civil::Time;
 
-use crate::core::model::ThemeName;
+use crate::core::model::{MAX_SHOULDER_HOURS, ThemeName};
 
 /// Top-level CLI arguments for `ztl`.
 #[derive(Debug, Parser)]
-#[command(name = "ztl", about = "zone time line", version)]
+#[command(
+    name = "ztl",
+    about = "A world clock for the terminal that finds the best times to meet",
+    version
+)]
 pub struct Cli {
     /// Show only these places for this session: cities or timezones, with an optional name
     /// (e.g. `ztl Naples "Mum=Europe/London"`).
@@ -42,7 +47,7 @@ pub struct Cli {
     #[arg(short = 'w', long)]
     pub width: Option<u16>,
 
-    /// Render plain text to stdout instead of launching the TUI.
+    /// Print a text timeline and exit.
     #[arg(long, group = "output")]
     pub plain: bool,
 
@@ -74,7 +79,7 @@ pub struct Cli {
     #[arg(long, value_name = "NAME")]
     pub theme: Option<ThemeName>,
 
-    /// Launch directly into the interactive world map view.
+    /// Open with the map alone.
     #[arg(long, conflicts_with_all = ["plain", "json", "line", "tmux", "watch"])]
     pub map: bool,
 
@@ -90,11 +95,8 @@ pub struct Cli {
     #[arg(long)]
     pub no_mouse: bool,
 
-    #[arg(
-        long,
-        help = "Hours outside work window to mark as shoulder (default: 1)"
-    )]
-    /// Hours outside the work window to mark as shoulder time.
+    /// Hours before and after work that count as shoulder time, up to 24 (default: 1).
+    #[arg(long, value_parser = value_parser!(u16).range(..=i64::from(MAX_SHOULDER_HOURS)))]
     pub shoulder_hours: Option<u16>,
 
     /// Reset saved places and settings to the defaults, keeping a backup.
@@ -138,6 +140,8 @@ impl Cli {
 pub enum Command {
     /// Print all known timezone identifiers and exit.
     List,
+    /// Print a script that completes `ztl` commands in your shell.
+    Completions { shell: Shell },
 }
 
 // Parse a time string in `HH` or `HH:MM` format into a [`Time`].

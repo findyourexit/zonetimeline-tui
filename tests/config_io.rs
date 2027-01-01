@@ -6,11 +6,11 @@ use jiff::civil::time;
 use tempfile::tempdir;
 use zonetimeline_tui::cli::Cli;
 use zonetimeline_tui::config::{
-    CONFIG_VERSION, ConfigRoots, ConfigSource, FileConfig, Store, load_file_config, locate_config,
-    merge_with_cli, reset_config,
+    CONFIG_VERSION, ConfigRoots, ConfigSource, FileConfig, Store, load_config, load_file_config,
+    locate_config, merge_with_cli, reset_config,
 };
 use zonetimeline_tui::core::model::{
-    BarColor, ClockFormat, LandColor, MapLabels, SessionConfig, SortMode, ViewMode,
+    BarColor, ClockFormat, LandColor, MapLabels, SessionConfig, SortMode, ThemeName, ViewMode,
 };
 use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::core::windows::default_presets;
@@ -261,6 +261,10 @@ fn bad_values_are_reported_with_the_file_name() {
         ("version = 2\n[general]\nstep_minutes = 0\n", "step_minutes"),
         ("version = 2\n[general]\nnight_shade = 101\n", "night_shade"),
         ("version = 2\n[general]\nclock = \"13h\"\n", "13h"),
+        (
+            "version = 2\n[overlap]\nshoulder_hours = 25\n",
+            "shoulder_hours",
+        ),
     ] {
         let error = format!("{:#}", load(text).unwrap_err());
         assert!(error.contains("failed to parse config file"), "{error}");
@@ -663,4 +667,42 @@ hours = "09:00-14:00,16:00-19:00"
     ] {
         assert!(load(&format!("version = 2\n{bad}\n")).is_err(), "{bad}");
     }
+}
+
+fn unknown(text: &str) -> Vec<String> {
+    let dir = tempdir().unwrap();
+    load_config(&source(&write(dir.path(), text))).unwrap().1
+}
+
+#[test]
+fn settings_nobody_knows_are_listed_and_kept() {
+    let text = "version = 2\nextra = 1\n\n[general]\nthme = \"nord\" # soon\n\n[colours]\nsky = 1\n\n\
+                [home]\nzone = \"UTC\"\nhuors = 1\n\n\
+                [[places]]\nzone = \"Asia/Tokyo\"\nhuors = 1\n\n\
+                [[places]]\nzone = \"Europe/London\"\nhuors = 1\n";
+    let mut found = unknown(text);
+    found.sort();
+    let expected = [
+        "colours",
+        "extra",
+        "huors (home)",
+        "huors (places)",
+        "thme (general)",
+    ];
+    assert_eq!(found, expected);
+
+    // A newer ztl may have written them, so saving leaves them alone.
+    let saved = saved(text, |file| file.general.theme = Some(ThemeName::Nord));
+    assert!(saved.contains("thme = \"nord\" # soon"), "{saved}");
+    assert!(saved.contains("[colours]\nsky = 1"), "{saved}");
+    assert_eq!(saved.matches("huors = 1").count(), 3, "{saved}");
+}
+
+#[test]
+fn the_example_in_the_readme_loads_without_unknown_settings() {
+    let readme = fs::read_to_string("README.md").unwrap();
+    let (_, example) = readme.split_once("```toml\n").unwrap();
+    let (example, _) = example.split_once("```").unwrap();
+    assert!(example.contains("[[places]]"));
+    assert_eq!(unknown(example), Vec::<String>::new());
 }
