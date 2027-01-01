@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The weather.** <kbd>W</kbd> shows it in °C or °F for each place, in the table, the details and the ambient view.
+- **Searching for a city online.** When the built-in list doesn't have it, press <kbd>Tab</kbd> in the add box.
+- **`ZTL_OFFLINE=1`** blocks both. `ztl` is offline until you use one of them, and building with `--no-default-features` leaves them out.
+
 ### Fixed
 
 - `cargo install zonetimeline-tui` gets new versions again. 0.10.0 was too large for crates.io because of the demo images.

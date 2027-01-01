@@ -33,6 +33,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
 
+      - name: Clippy (Without Online Features)
+        run: cargo clippy --no-default-features -- -D warnings
+
       - name: Test
         run: cargo test
 

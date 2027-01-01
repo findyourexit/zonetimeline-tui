@@ -46,6 +46,18 @@ pub fn format_time_slot(index: usize, clock: ClockFormat) -> String {
     clock.time(Time::constant(h as i8, m as i8, 0, 0))
 }
 
+/// How a search online is going, in the add box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnlineSearch {
+    /// The results are from the built-in list.
+    NotAsked,
+    /// Waiting for the answer to this query.
+    Waiting(String),
+    /// The results are from the internet.
+    Done,
+    Failed(String),
+}
+
 /// Active modal dialog state.
 ///
 /// Each variant carries all the transient UI state for its dialog
@@ -58,6 +70,7 @@ pub enum Modal {
         results: Vec<Candidate>,
         selected: usize,
         scroll_offset: usize,
+        online: OnlineSearch,
     },
     /// Dual-pane time picker, plus working days, for one place.
     EditWindow {
@@ -103,15 +116,18 @@ pub struct CandidateText {
 /// Describe a search result for the add box.
 pub fn describe(candidate: &Candidate, now_utc: Timestamp, clock: ClockFormat) -> CandidateText {
     let place = candidate.place();
+    let city = |name: &str, region: &str, country: &str| {
+        let detail = if region.is_empty() || fold(region) == fold(name) {
+            country.to_string()
+        } else {
+            format!("{region}, {country}")
+        };
+        (name.to_string(), detail)
+    };
     let (name, detail) = match candidate {
         Candidate::Local => (place.label(), String::new()),
-        Candidate::City(city) if city.region.is_empty() || fold(city.region) == fold(city.name) => {
-            (city.name.to_string(), city.country.to_string())
-        }
-        Candidate::City(city) => (
-            city.name.to_string(),
-            format!("{}, {}", city.region, city.country),
-        ),
+        Candidate::City(found) => city(found.name, found.region, found.country),
+        Candidate::Found(found) => city(&found.name, &found.region, &found.country),
         Candidate::Zone(name) => (name.to_string(), String::new()),
     };
     let time = parse_zone(&place.zone).map_or_else(

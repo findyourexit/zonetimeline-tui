@@ -23,6 +23,7 @@ use super::alerts::Alert;
 use super::exchanges;
 use super::place::{COLORS, Place};
 use super::timezones::{ZoneHandle, parse_zone};
+use super::weather::WeatherSetting;
 use super::windows::{Availability, Schedule, Weekdays, WorkHours, default_presets};
 
 /// Default minutes moved by one press of left or right.
@@ -312,6 +313,8 @@ pub struct SessionConfig {
     pub ambient_map: AmbientMap,
     /// The time of day that map keeps in the middle, if it is to follow one.
     pub ambient_follow: Time,
+    /// Whether to show the weather, and in which units.
+    pub weather: WeatherSetting,
     /// Alerts to keep, without timers.
     pub alerts: Vec<Alert>,
     /// Ring the terminal's bell for an alert.
@@ -346,6 +349,7 @@ impl Default for SessionConfig {
             theme: ThemeName::default(),
             ambient_map: AmbientMap::default(),
             ambient_follow: Time::constant(12, 0, 0, 0),
+            weather: WeatherSetting::default(),
             alerts: Vec::new(),
             alert_bell: true,
             alert_desktop: true,

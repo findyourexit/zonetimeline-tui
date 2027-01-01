@@ -8,8 +8,10 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::core::model::AmbientMap;
 use crate::core::timezones::ZoneHandle;
+use crate::core::weather::Spot;
 use crate::tui::map::locations::{locate, locate_place, wrap_lon};
 use crate::tui::state::AppState;
+use crate::tui::weather::spot;
 
 /// How long home is featured, and then each of the others.
 const HOME_TIME: SignedDuration = SignedDuration::from_secs(30);
@@ -28,6 +30,8 @@ pub struct Entry {
     pub zone: ZoneHandle,
     /// Row in the table, or `None` for a home that is not on the list.
     pub row: Option<usize>,
+    /// Where to ask for the weather.
+    pub spot: Option<Spot>,
     lon: f64,
 }
 
@@ -39,11 +43,13 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
         .zip(&state.display_order)
         .map(|(row, &index)| {
             let zone = &state.model.zones[index];
+            let location = locate_place(zone, instant);
             Entry {
                 label: zone.label.clone(),
                 zone: zone.handle.clone(),
                 row: Some(row),
-                lon: locate_place(zone, instant).lon,
+                spot: spot(&location),
+                lon: location.lon,
             }
         })
         .collect();
@@ -54,12 +60,16 @@ pub fn entries(state: &AppState) -> Vec<Entry> {
         .or_else(|| entries.iter().position(|entry| entry.zone == *home));
     let first = match listed {
         Some(index) => entries.remove(index),
-        None => Entry {
-            label: state.model.home_label.clone(),
-            zone: home.clone(),
-            row: None,
-            lon: locate(home, instant).lon,
-        },
+        None => {
+            let location = locate(home, instant);
+            Entry {
+                label: state.model.home_label.clone(),
+                zone: home.clone(),
+                row: None,
+                spot: spot(&location),
+                lon: location.lon,
+            }
+        }
     };
     entries.insert(0, first);
     entries

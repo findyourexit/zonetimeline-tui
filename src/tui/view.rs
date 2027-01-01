@@ -22,12 +22,14 @@ use ratatui::widgets::{Paragraph, Widget};
 use crate::core::alerts::format_length;
 use crate::core::model::{ClassifiedWindow, ResolvedZone, ViewMode, WindowTier};
 use crate::core::timezones::ZoneHandle;
+use crate::core::weather::Spot;
 use crate::core::windows::Availability;
 use crate::tui::map::locations::{Placement, locate_place};
 use crate::tui::map::solar::{self, SunDay};
 use crate::tui::map::viewport::rows_for_width;
 use crate::tui::palette::{Capability, Palette, Role};
 use crate::tui::state::AppState;
+use crate::tui::weather::spot;
 
 /// Smallest terminal that anything is drawn in.
 const MIN_WIDTH: u16 = 24;
@@ -486,6 +488,10 @@ fn facts(zone: &ResolvedZone, state: &AppState, palette: &Palette) -> Vec<Vec<Sp
     ]);
 
     let location = locate_place(zone, instant);
+    if let Some((weather, is_current)) = weather_text(state, spot(&location), true) {
+        let style = if is_current { Style::new() } else { muted };
+        facts.push(vec![Span::styled(weather, style)]);
+    }
     if location.placement == Placement::Geographic {
         let today = zone.handle.local_time(instant).date();
         let noon = zone
@@ -535,6 +541,33 @@ fn facts(zone: &ResolvedZone, state: &AppState, palette: &Palette) -> Vec<Vec<Sp
         facts.push(vec![Span::styled(iana.to_string(), muted)]);
     }
     facts
+}
+
+/// The weather at `spot` as it is now, and whether to make it stand out. `None` if it
+/// is not shown, or there is no such place. In full it has the unit, and says why there
+/// is no weather or how old it is.
+fn weather_text(state: &AppState, spot: Option<Spot>, in_full: bool) -> Option<(String, bool)> {
+    let (setting, spot) = (state.shown_weather()?, spot?);
+    let Some(report) = state.weather_at(spot) else {
+        let text = match state.weather_problem() {
+            Some(problem) if in_full => format!("no weather: {problem}"),
+            Some(_) => "–".to_string(),
+            None if in_full => "getting the weather…".to_string(),
+            None => "…".to_string(),
+        };
+        return Some((text, false));
+    };
+    let weather = report.weather;
+    let unit = if in_full { setting.unit() } else { "°" };
+    let mut text = format!("{}{unit} {}", weather.degrees(setting), weather.word());
+    if in_full {
+        if let Some(age) = report.age {
+            text.push_str(&format!(" {} ago", format_length(age.as_mins())));
+        } else if state.pinned.is_some() {
+            text.push_str(" now");
+        }
+    }
+    Some((text, report.age.is_none() && state.pinned.is_none()))
 }
 
 /// When work next starts at a place, or ends if someone is at work. `None` if that

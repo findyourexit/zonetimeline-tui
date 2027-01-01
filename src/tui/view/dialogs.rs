@@ -15,7 +15,7 @@ use crate::core::alerts::format_length;
 use crate::core::cities::Candidate;
 use crate::core::model::ClockFormat;
 use crate::core::windows::{WEEK, Weekdays, day_name};
-use crate::tui::forms::{CandidateText, Modal, describe};
+use crate::tui::forms::{CandidateText, Modal, OnlineSearch, describe};
 use crate::tui::palette::{Palette, Role};
 use crate::tui::state::AppState;
 
@@ -58,6 +58,7 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
             &[
                 ("m", "Map and table / map / table"),
                 ("V", "Ambient view: a big clock"),
+                ("W", "Weather: °C, °F or off"),
                 ("- / +", "Zoom the map out / in"),
                 ("Ctrl + arrows", "Move the map (or Alt)"),
                 ("0", "Reset both zooms"),
@@ -132,6 +133,7 @@ pub(super) fn render_modal(buffer: &mut Buffer, area: Rect, state: &AppState, pa
             results,
             selected,
             scroll_offset,
+            online,
         } => render_add_zone_picker(
             buffer,
             area,
@@ -141,6 +143,8 @@ pub(super) fn render_modal(buffer: &mut Buffer, area: Rect, state: &AppState, pa
             state.session.clock,
             *selected,
             *scroll_offset,
+            online,
+            state.offline.is_none(),
             palette,
         ),
         Modal::EditWindow {
@@ -560,6 +564,8 @@ fn render_add_zone_picker(
     clock: ClockFormat,
     selected: usize,
     mut scroll_offset: usize,
+    online: &OnlineSearch,
+    can_go_online: bool,
     palette: &Palette,
 ) {
     let popup_height = (area.height * 70 / 100)
@@ -665,7 +671,12 @@ fn render_add_zone_picker(
     if results.is_empty() && list_height > 0 {
         let row_area = Rect::new(inner.x, list_area_y, inner.width, 1);
         Paragraph::new(Span::styled(
-            "  No match. Try a larger city nearby, or UTC+5:30.",
+            match online {
+                OnlineSearch::Waiting(_) => "",
+                OnlineSearch::Done => "  Nothing online. Try the name alone, or: name, country",
+                _ if can_go_online => "  No match. Press Tab to search online, or try UTC+5:30.",
+                _ => "  No match. Try a larger city nearby, or UTC+5:30.",
+            },
             palette.style(Role::Muted),
         ))
         .render(row_area, buffer);
@@ -676,17 +687,20 @@ fn render_add_zone_picker(
     if hint_y < inner.y + inner.height {
         let hint_area = Rect::new(inner.x, hint_y, inner.width, 1);
         let match_count = results.len();
-        Paragraph::new(Line::from(vec![
-            Span::styled(
-                format!("{match_count} matches  "),
-                palette.style(Role::Muted),
+        let (text, role) = match online {
+            OnlineSearch::Waiting(_) => ("Searching Open-Meteo.com…".to_string(), Role::Muted),
+            OnlineSearch::Failed(reason) => (format!("Can't search: {reason}"), Role::Caution),
+            OnlineSearch::Done => (
+                format!("{match_count} from Open-Meteo.com  Enter select  Esc cancel"),
+                Role::Muted,
             ),
-            Span::styled(
-                "↑↓ navigate  Enter select  Esc cancel",
-                palette.style(Role::Muted),
-            ),
-        ]))
-        .render(hint_area, buffer);
+            OnlineSearch::NotAsked => {
+                let tab = if can_go_online { "Tab online  " } else { "" };
+                let text = format!("{match_count} matches  ↑↓ move  Enter select  {tab}Esc cancel");
+                (text, Role::Muted)
+            }
+        };
+        Paragraph::new(Span::styled(text, palette.style(role))).render(hint_area, buffer);
     }
 
     // Scrollbar (only when content overflows)

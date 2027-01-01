@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 
 use crate::config::{FileConfig, Store};
 use crate::core::alerts::{Request, Target, format_length, parse_request};
+use crate::core::cities::Candidate;
 use crate::core::goto::{parse_goto, parse_time_of_day};
 use crate::core::model::{
     AmbientMap, ComparisonModel, FULL_NIGHT_SHADE, MapLabels, ResolvedZone, SessionConfig,
@@ -20,11 +21,14 @@ use crate::core::model::{
 };
 use crate::core::place::{Place, split_name};
 use crate::core::timezones::{ZoneHandle, parse_zone};
+use crate::core::weather::{Spot, WeatherSetting};
 use crate::core::windows::{Schedule, Weekdays, WorkHours, WorkWindow};
+use crate::online::{self, Reply};
 use crate::tui::ambient::{Ambient, entries};
-use crate::tui::forms::{Modal, Pane, TIME_SLOTS, matches, time_slot_index_for_time};
+use crate::tui::forms::{Modal, OnlineSearch, Pane, TIME_SLOTS, matches, time_slot_index_for_time};
 use crate::tui::map::locations::locate_place;
 use crate::tui::map::viewport::{Viewport, ZOOMS};
+use crate::tui::weather::{Report, Reports, spot};
 
 /// Shown when a move is attempted while the list is sorted automatically.
 const MOVE_NEEDS_MANUAL_SORT: &str = "Places only move in Manual sort (press o to change)";
@@ -95,6 +99,11 @@ pub struct AppState {
     /// When alerts were last looked at.
     alerts_checked: Timestamp,
     own: Option<OwnPlaces>,
+    /// Why nothing may be fetched from the internet, if so.
+    pub offline: Option<&'static str>,
+    reports: Reports,
+    /// A search to send.
+    search: Option<String>,
     /// Where edits are saved; `None` keeps them in memory.
     pub store: Option<Store>,
 }
@@ -127,6 +136,9 @@ impl AppState {
             ringing: Vec::new(),
             alerts_checked: now_utc,
             own: None,
+            offline: None,
+            reports: Reports::default(),
+            search: None,
             store: None,
         }
     }
@@ -404,6 +416,103 @@ impl AppState {
         let result = change(&mut ambient, self);
         self.ambient = Some(ambient);
         Some(result)
+    }
+
+    /// Show the weather in Celsius, then Fahrenheit, then not at all.
+    pub fn cycle_weather(&mut self) {
+        if let Some(reason) = self.offline {
+            self.status = Some(reason.to_string());
+            return;
+        }
+        let weather = self.session.weather.next();
+        self.session.weather = weather;
+        self.status = Some(match weather {
+            WeatherSetting::Off => "Weather: off".to_string(),
+            shown => format!("Weather: {}, from Open-Meteo.com", shown.unit()),
+        });
+        self.keep_setting(|file| file.general.weather = Some(weather));
+    }
+
+    /// The setting to show the weather by, if it is to be shown.
+    pub fn shown_weather(&self) -> Option<WeatherSetting> {
+        let weather = self.session.weather;
+        (weather != WeatherSetting::Off && self.offline.is_none()).then_some(weather)
+    }
+
+    /// The weather at `spot`, if it is known.
+    pub fn weather_at(&self, spot: Spot) -> Option<Report> {
+        self.reports.at(spot, self.now_utc)
+    }
+
+    /// Why the weather could not be updated.
+    pub fn weather_problem(&self) -> Option<&str> {
+        self.reports.problem.as_deref()
+    }
+
+    /// What to ask for from the internet now. Each request has to be sent, and the
+    /// answer given to [`receive`](Self::receive).
+    pub fn online_requests(&mut self, now: Timestamp) -> Vec<online::Request> {
+        let mut requests: Vec<_> = self
+            .search
+            .take()
+            .map(online::Request::Search)
+            .into_iter()
+            .collect();
+        if self.shown_weather().is_some() {
+            let home = self.ambient.as_ref().and_then(|_| entries(self)[0].spot);
+            let zones = self.model.zones.iter();
+            let spots = zones.filter_map(|zone| spot(&locate_place(zone, now)));
+            let wanted = self.reports.wanted(spots.chain(home), now);
+            requests.extend(wanted.map(online::Request::Weather));
+        }
+        requests
+    }
+
+    /// Take an answer from the internet.
+    pub fn receive(&mut self, reply: Reply, now: Timestamp) {
+        match reply {
+            Reply::Weather(spots, weather) => self.reports.receive(&spots, weather, now),
+            Reply::Search(query, found) => {
+                let Some(Modal::AddZone {
+                    results,
+                    selected,
+                    scroll_offset,
+                    online,
+                    ..
+                }) = &mut self.modal
+                else {
+                    return;
+                };
+                // Something else may have been typed since.
+                if *online != OnlineSearch::Waiting(query) {
+                    return;
+                }
+                *online = match found {
+                    Ok(cities) => {
+                        *results = cities.into_iter().map(Candidate::Found).collect();
+                        (*selected, *scroll_offset) = (0, 0);
+                        OnlineSearch::Done
+                    }
+                    Err(failure) => OnlineSearch::Failed(failure.reason),
+                };
+            }
+        }
+    }
+
+    /// Search online for what is typed in the add box.
+    pub fn search_online(&mut self) {
+        let Some(Modal::AddZone { input, online, .. }) = &mut self.modal else {
+            return;
+        };
+        let query = split_name(input).1.trim();
+        *online = if let Some(reason) = self.offline {
+            OnlineSearch::Failed(reason.to_string())
+        } else if query.chars().count() < 2 {
+            OnlineSearch::Failed("type the name of a city first".to_string())
+        } else {
+            self.search = Some(query.to_string());
+            OnlineSearch::Waiting(query.to_string())
+        };
     }
 
     /// Switch map labels between the local time and the time zone.
@@ -750,6 +859,7 @@ impl AppState {
             results: matches(""),
             selected: 0,
             scroll_offset: 0,
+            online: OnlineSearch::NotAsked,
         });
     }
 
@@ -872,8 +982,10 @@ impl AppState {
                 results,
                 selected,
                 scroll_offset,
+                online,
             }) => {
                 edit(input);
+                *online = OnlineSearch::NotAsked;
                 *results = matches(input);
                 *selected = 0;
                 *scroll_offset = 0;
@@ -901,6 +1013,14 @@ impl AppState {
 
     /// Apply the open modal and close it. On error it stays open for a retry.
     pub fn submit_modal(&mut self) -> Result<()> {
+        // What is listed is about to be replaced.
+        if let Some(Modal::AddZone {
+            online: OnlineSearch::Waiting(_),
+            ..
+        }) = self.modal
+        {
+            return Ok(());
+        }
         let mut modal = self.modal.take().ok_or_else(|| anyhow!("no modal open"))?;
         let result = match &mut modal {
             Modal::AddZone {

@@ -116,6 +116,7 @@ impl Input {
             KeyCode::Char('A') => state.open_alerts(),
             KeyCode::Char('M') => state.toggle_exchanges(),
             KeyCode::Char('t') => state.toggle_clock(),
+            KeyCode::Char('W') => state.cycle_weather(),
             KeyCode::Char('T') if self.targets.themed => state.cycle_theme(),
             KeyCode::Char('L') => state.toggle_map_labels(),
             KeyCode::Char('N') => state.cycle_night_shade(),
@@ -293,6 +294,7 @@ fn modal_key(state: &mut AppState, key: KeyEvent) {
             }
         }
         KeyCode::Tab if is_edit_window => state.edit_window_switch_pane(),
+        KeyCode::Tab => state.search_online(),
         KeyCode::Up | KeyCode::Char('k') if is_edit_window => state.edit_window_up(),
         KeyCode::Down | KeyCode::Char('j') if is_edit_window => state.edit_window_down(),
         KeyCode::Char(ch @ '1'..='7') if is_edit_window => {
@@ -357,6 +359,7 @@ fn main_key(state: &mut AppState, key: KeyEvent) -> bool {
         KeyCode::Char('A') => state.open_alerts(),
         KeyCode::Char('M') => state.toggle_exchanges(),
         KeyCode::Char('V') => state.open_ambient(),
+        KeyCode::Char('W') => state.cycle_weather(),
         KeyCode::Char('D') => state.show_clock_changes = true,
         KeyCode::Char('?') => state.open_help(),
         _ => {}

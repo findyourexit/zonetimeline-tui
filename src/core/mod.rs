@@ -15,5 +15,6 @@ pub mod model;
 pub mod place;
 /// Timezone parsing, IANA lookup, and UTC-offset helpers.
 pub mod timezones;
+pub mod weather;
 /// Working hours, working days and shoulder time.
 pub mod windows;

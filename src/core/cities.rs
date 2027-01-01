@@ -32,13 +32,24 @@ pub struct City {
     keys: &'static str,
 }
 
+/// A city found online.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoundCity {
+    pub name: String,
+    pub region: String,
+    pub country: String,
+    pub zone: String,
+    pub location: Location,
+}
+
 /// Something that can be added to the list.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Candidate {
     /// The time zone of this computer.
     Local,
     City(&'static City),
     Zone(&'static str),
+    Found(FoundCity),
 }
 
 /// Every bundled city, most populous first.
@@ -207,6 +218,11 @@ impl Candidate {
             Self::Local => Place::new("local"),
             Self::City(city) => city.place(),
             Self::Zone(name) => Place::new(*name),
+            Self::Found(city) => Place {
+                name: Some(city.name.clone()),
+                location: Some(city.location),
+                ..Place::new(&city.zone)
+            },
         }
     }
 }
@@ -337,6 +353,7 @@ mod tests {
             Some(Candidate::City(city)) => format!("{}, {}", city.name, city.country),
             Some(Candidate::Zone(name)) => name.to_string(),
             Some(Candidate::Local) => "local".to_string(),
+            Some(Candidate::Found(city)) => city.name.clone(),
             None => "nothing".to_string(),
         }
     }
