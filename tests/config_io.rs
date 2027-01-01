@@ -578,8 +578,13 @@ fn utc_in_saved_zones_is_filtered_on_load() {
         ConfigSource::new(None, std::env::temp_dir().join("config.toml")),
     );
 
-    assert!(!merged.ordered_zones.contains(&"UTC".to_string()));
-    assert!(merged.ordered_zones.contains(&"Europe/London".to_string()));
+    assert!(!merged.ordered_zones.iter().any(|zone| zone == "UTC"));
+    assert!(
+        merged
+            .ordered_zones
+            .iter()
+            .any(|zone| zone == "Europe/London")
+    );
 }
 
 #[test]
