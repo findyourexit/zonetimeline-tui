@@ -69,7 +69,8 @@ pub(super) fn render(
     if map_rows > 0 {
         let map_area = Rect::new(area.x, y, area.width, map_rows);
         let middle = ambient.middle(state, &entries);
-        if let Some(map) = Viewport::turned(map_area, middle) {
+        if let Some(map) = Viewport::whole(map_area, middle) {
+            let map = map.snapped();
             world::render(buffer, map_area, &map, entry.row, state, palette);
         }
         y += map_rows + gap;

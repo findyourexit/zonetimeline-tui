@@ -3,7 +3,7 @@
 mod support;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use zonetimeline_tui::core::model::{ThemeName, ViewMode};
@@ -146,9 +146,18 @@ fn clicking_a_dot_or_label_selects_its_place() {
     let mut app = App::world();
     let marks = app.targets().marks;
     assert!(marks.len() > app.state.display_order.len(), "labels too");
-    for (area, row) in marks {
-        app.click((area.x, area.y));
-        assert_eq!(app.state.selected_zone, row);
+    for row in 0..app.state.display_order.len() {
+        for is_label in [false, true] {
+            // The map turns to each place, so look for the mark again every time.
+            app.state.select((row + 1) % 5);
+            app.draw();
+            let mut marks = app.targets().marks.into_iter();
+            let (area, _) = marks
+                .find(|(area, at)| *at == row && (area.width > 1) == is_label)
+                .expect("every place is in view");
+            app.click((area.x, area.y));
+            assert_eq!(app.state.selected_zone, row);
+        }
     }
 }
 
@@ -252,15 +261,17 @@ fn the_wheel_zooms_the_bars_and_elsewhere_moves_the_selection() {
 }
 
 #[test]
-fn a_zoomed_map_follows_the_drag_and_stops_at_its_edge() {
+fn the_map_follows_the_drag_and_stops_at_the_poles() {
     let mut app = App::world();
     let area = app.targets().map.unwrap();
     let middle = (area.x + area.width / 2, area.y + area.height / 2);
     app.drag(middle, &[(middle.0 + 9, middle.1)]);
-    assert_eq!(app.state.map_center, None, "the whole map stays put");
+    assert!(app.center().1 < -74.0 - 20.0, "pulling right looks west");
+    let level = app.center().0;
+    app.drag(middle, &[(middle.0, middle.1 + 5)]);
+    assert!((app.center().0 - level).abs() < 1e-6, "at its full height");
 
-    // The selected place is in the middle, so this starts on its dot.
-    app.keys("+++");
+    app.keys("0+++");
     let before = app.center();
     app.drag(
         middle,
@@ -281,7 +292,7 @@ fn a_zoomed_map_follows_the_drag_and_stops_at_its_edge() {
 #[test]
 fn keys_move_the_map_like_the_mouse() {
     let mut app = App::world();
-    app.press(KeyCode::Right, KeyModifiers::CONTROL);
+    app.press(KeyCode::Down, KeyModifiers::CONTROL);
     assert!(app.text().contains("Zoom in with +"));
     app.keys("+++");
     for (code, modifiers) in [
@@ -305,23 +316,138 @@ fn keys_move_the_map_like_the_mouse() {
 }
 
 #[test]
-fn a_zoomed_map_follows_the_selection_but_not_clicks_on_it() {
+fn the_selected_place_is_in_the_middle_however_it_is_picked() {
+    for size in [(120, 40), (90, 70), (200, 24), (80, 24)] {
+        for zoom in ["", "-", "++", "+++++"] {
+            let mut app = App::world();
+            app.size = size;
+            app.draw();
+            app.keys(zoom);
+            let area = app.targets().map.unwrap();
+            let middle = area.x + area.width / 2;
+            let is_central = |app: &App| {
+                let name = app.selected().to_string();
+                let (x, _) = app.dot(&name).expect("the selected place is in view");
+                assert!(
+                    x.abs_diff(middle) <= 1,
+                    "{name} at {x} of {size:?} {zoom:?}"
+                );
+            };
+            is_central(&app);
+            for _ in 0..4 {
+                app.press(KeyCode::Down, KeyModifiers::NONE);
+                is_central(&app);
+            }
+            let other = app.targets().marks.into_iter().find(|(_, row)| *row != 4);
+            if let Some((mark, row)) = other {
+                app.click((mark.x, mark.y));
+                assert_eq!(app.state.selected_zone, row);
+                is_central(&app);
+            }
+        }
+    }
+}
+
+#[test]
+fn panning_goes_round_the_world_in_every_window_and_zoom() {
+    for (size, zoom) in [
+        ((120, 40), ""),
+        ((200, 24), ""),
+        ((90, 70), ""),
+        ((90, 70), "-"),
+        ((90, 40), "++"),
+    ] {
+        for (code, direction) in [(KeyCode::Right, 1.0), (KeyCode::Left, -1.0)] {
+            let mut app = App::world();
+            app.size = size;
+            app.draw();
+            app.keys(zoom);
+            let level = app.center().0;
+            let mut turned = 0.0;
+            let mut seen = std::collections::BTreeSet::new();
+            while f64::abs(turned) < 400.0 {
+                let before = app.center().1;
+                app.press(code, KeyModifiers::ALT);
+                let step = (app.center().1 - before + 540.0).rem_euclid(360.0) - 180.0;
+                let forward = step * direction;
+                assert!(
+                    (1.0..100.0).contains(&forward),
+                    "{step} in {size:?} {zoom:?}"
+                );
+                assert!((app.center().0 - level).abs() < 1e-6, "level");
+                turned += step;
+                for name in ["New York", "London", "Kolkata", "Tokyo", "Sydney"] {
+                    if app.dot(name).is_some() {
+                        seen.insert(name);
+                    }
+                }
+            }
+            assert!(seen.len() >= 4, "{seen:?} came by in {size:?} {zoom:?}");
+            assert_eq!(app.selected(), "New York", "the selection stays");
+            assert_eq!(app.state.pinned, None, "and so does the time");
+        }
+    }
+}
+
+#[test]
+fn the_map_eases_to_the_selected_place_and_panning_takes_over() {
     let mut app = App::world();
-    app.keys("+++");
+    let start = support::fixed_now();
+    let mut frame = 0;
+    let mut tick = |app: &mut App| {
+        frame += 1;
+        let now = start + SignedDuration::from_millis(frame * 40);
+        let moved = app.state.tick_map(now, app.input.targets.map);
+        app.draw();
+        moved
+    };
+    let apart = |from: f64, to: f64| ((to - from + 540.0).rem_euclid(360.0) - 180.0).abs();
+    assert!(!tick(&mut app), "at rest from the start");
+
+    // New York to Sydney is shorter over the Pacific.
+    let goal = 151.2;
+    app.press(KeyCode::Up, KeyModifiers::NONE);
     for _ in 0..4 {
         app.press(KeyCode::Down, KeyModifiers::NONE);
-        let name = app.selected().to_string();
-        assert!(app.dot(&name).is_some(), "{name} is in view");
     }
-    app.keys("----++"); // three times, so neighbours share the view
-    let before = app.center();
-    let row = app.state.selected_zone;
-    let other = app.targets().marks.into_iter().find(|(_, at)| *at != row);
-    if let Some((area, at)) = other {
-        app.click((area.x, area.y));
-        assert_eq!(app.state.selected_zone, at);
-        let after = app.center();
-        assert!((after.0 - before.0).abs() < 1e-6 && (after.1 - before.1).abs() < 1e-6);
+    assert_eq!(app.selected(), "Sydney");
+    let first = app.center().1;
+    assert!(apart(first, -74.0) < 1.0, "sets off from {first}");
+    let mut left = apart(first, goal);
+    let mut steps = Vec::new();
+    while tick(&mut app) {
+        let now_left = apart(app.center().1, goal);
+        assert!(now_left <= left + 1e-9, "never turns back or overshoots");
+        steps.push(left - now_left);
+        left = now_left;
+        assert!(steps.len() < 60, "arrives within a few seconds");
+    }
+    assert!(left < 0.5, "{left} short of Sydney");
+    let most = steps.iter().copied().fold(0.0, f64::max);
+    assert!(most < 25.0 && steps[1] < most, "a gentle start: {steps:?}");
+    assert!(!app.state.map_is_gliding());
+
+    // Moving the map by hand stops it where it is.
+    app.press(KeyCode::Up, KeyModifiers::NONE);
+    for _ in 0..4 {
+        tick(&mut app);
+    }
+    assert!(app.state.map_is_gliding());
+    let before = app.center().1;
+    app.press(KeyCode::Right, KeyModifiers::CONTROL);
+    assert!(!app.state.map_is_gliding());
+    assert!(apart(before, app.center().1) < 60.0);
+    let rest = app.center();
+    assert!(!tick(&mut app));
+    assert_eq!(app.center(), rest);
+
+    // Focusing, or resetting the zoom, brings it back.
+    for key in [KeyCode::Enter, KeyCode::Char('0')] {
+        app.press(KeyCode::Right, KeyModifiers::CONTROL);
+        app.press(key, KeyModifiers::NONE);
+        assert!(app.state.map_is_gliding(), "{key:?}");
+        while tick(&mut app) {}
+        assert!(apart(app.center().1, 139.7) < 0.5, "{key:?}");
     }
 }
 
@@ -527,22 +653,6 @@ fn a_tall_window_crops_the_map_by_default_and_minus_shows_the_whole_world() {
 }
 
 #[test]
-fn moving_between_places_in_view_keeps_the_cropped_map_still() {
-    let mut app = App::new(&["Europe/London", "Europe/Berlin", "Pacific/Auckland"]);
-    app.size = (90, 70);
-    app.draw();
-    let area = app.targets().map.unwrap();
-    assert!(app.state.map_viewport(area).unwrap().lon_span < 360.0);
-    assert!(app.dot("London").is_some() && app.dot("Berlin").is_some());
-
-    let before = app.center();
-    app.press(KeyCode::Down, KeyModifiers::NONE);
-    assert_eq!(app.selected(), "Berlin");
-    let after = app.center();
-    assert!((after.0 - before.0).abs() < 1e-6 && (after.1 - before.1).abs() < 1e-6);
-}
-
-#[test]
 fn clicking_the_top_border_above_an_hour_goes_to_that_time() {
     let mut app = App::world();
     let bars = app.targets().bars;
@@ -585,26 +695,4 @@ fn clicking_the_header_chip_returns_to_now_with_states_at_80_columns() {
 
     app.click((chip.x + chip.width / 2, chip.y));
     assert_eq!(app.state.pinned, None);
-}
-
-#[test]
-fn a_cropped_map_prefers_home_over_a_view_with_more_places() {
-    // From Los Angeles, the Pacific side has more places but not New York.
-    let mut session = support::session_with(&[
-        "America/Los_Angeles",
-        "America/New_York",
-        "Asia/Tokyo",
-        "Australia/Sydney",
-        "Pacific/Auckland",
-    ]);
-    session.home = Some(zonetimeline_tui::core::place::Place::new(
-        "America/New_York",
-    ));
-    let mut app = App::world();
-    app.state = support::state_at(session, support::fixed_now());
-    app.size = (90, 70);
-    app.draw();
-    assert_eq!(app.selected(), "Los Angeles");
-    assert!(app.dot("Los Angeles").is_some() && app.dot("New York").is_some());
-    assert!(app.dot("Tokyo").is_none(), "the other side is out of view");
 }

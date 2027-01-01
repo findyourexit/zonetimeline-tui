@@ -1,5 +1,5 @@
-# "The Map" GIF (-> assets/map.gif): the map alone. Walking down the list moves the
-# highlight between cities; moving through time sweeps night across the map; then
+# "The Map" GIF (-> assets/map.gif): the map alone. Walking down the list turns the
+# map to each city; moving through time sweeps night across the map; then
 # zooming in on one place and on to the next.
 #
 # Regenerate from the repo root:
@@ -34,7 +34,7 @@ Show
 # Open on the map for a beat.
 Sleep 1.6s
 
-# Walk down the list: the ◉ highlight hops between cities.
+# Walk down the list: the map turns to each city.
 Down@1200ms 4
 Sleep 1.4s
 

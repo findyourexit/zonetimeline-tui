@@ -16,6 +16,8 @@ const HABITED_SPAN: f64 = *HABITED.start() - *HABITED.end();
 const LAT_RANGE: f64 = LAT_MAX - LAT_MIN;
 /// Most the default view zooms in to fill a tall area (at least a third of the world).
 const MAX_DEFAULT_CROP: u16 = 3;
+/// Most times round the world a wide area shows, before it has margins at the sides.
+const MAX_WORLDS: f64 = 1.5;
 
 /// Rows at which the whole globe (-90..90) fills `columns` in proportion.
 pub fn whole_rows(columns: u16) -> u16 {
@@ -33,10 +35,11 @@ pub struct Viewport {
 }
 
 impl Viewport {
-    /// The view centred as near to `center` (latitude, longitude) as the edges of
-    /// the map allow. At zoom 1, wide areas keep the inhabited latitudes with side
-    /// margins, taller ones extend to the poles, and still taller ones crop longitude
-    /// up to a third of the world. `None` if `area` is too small.
+    /// The view centred on `center` (latitude, longitude), or as near to its latitude
+    /// as the poles allow. At zoom 1 the latitudes are fixed: wide areas keep the
+    /// inhabited ones and go round up to [`MAX_WORLDS`] times, taller ones extend to the poles, and still
+    /// taller ones crop longitude up to a third of the world. `None` if `area` is too
+    /// small.
     pub fn fit(area: Rect, zoom: u16, center: (f64, f64)) -> Option<Self> {
         if area.width == 0 || area.height == 0 || zoom == 0 || whole_rows(area.width) == 0 {
             return None;
@@ -56,60 +59,32 @@ impl Viewport {
             4.0 * f64::from(area.height.min(max_cropped_rows))
         };
 
-        let (width, height, lat_span, lon_span, north, west) = if zoom == 1 {
+        // Where the world is narrower than the area, it carries on past 360 degrees.
+        let world_cols = world_cols_1 * f64::from(zoom);
+        let width = w.min((world_cols * MAX_WORLDS).round()).max(1.0) as u16;
+        let lon_span = 360.0 * f64::from(width) / world_cols;
+        let (height, lat_span, north) = if zoom == 1 {
             if h <= habited_height {
-                let width = (world_cols_1.round() as u16).clamp(1, area.width);
-                (
-                    width,
-                    area.height,
-                    HABITED_SPAN,
-                    360.0,
-                    *HABITED.start(),
-                    -180.0,
-                )
+                (area.height, HABITED_SPAN, *HABITED.start())
             } else if h <= whole_height {
                 let lat_span = (h * 720.0 / w).min(LAT_RANGE);
                 let extra = (lat_span - HABITED_SPAN).max(0.0);
-                let pole_span = LAT_RANGE - HABITED_SPAN;
-                let north_share = if pole_span > 0.0 {
-                    (LAT_MAX - *HABITED.start()) / pole_span
-                } else {
-                    0.5
-                };
+                let north_share = (LAT_MAX - *HABITED.start()) / (LAT_RANGE - HABITED_SPAN);
                 let north =
                     (*HABITED.start() + extra * north_share).clamp(LAT_MIN + lat_span, LAT_MAX);
-                (area.width, area.height, lat_span, 360.0, north, -180.0)
+                (area.height, lat_span, north)
             } else {
-                let height = area.height.min(max_cropped_rows).max(1);
-                let lon_span = (360.0 * w / world_cols_1).min(360.0);
-                let west = if lon_span >= 360.0 - 1e-9 {
-                    -180.0
-                } else {
-                    wrap_lon(center.1 - lon_span / 2.0)
-                };
-                (area.width, height, LAT_RANGE, lon_span, LAT_MAX, west)
+                (area.height.min(max_cropped_rows).max(1), LAT_RANGE, LAT_MAX)
             }
         } else {
-            let world_cols = world_cols_1 * f64::from(zoom);
             let world_rows = world_cols / 4.0;
-            let (width, lon_span) = if world_cols <= w {
-                ((world_cols.round() as u16).clamp(1, area.width), 360.0)
-            } else {
-                (area.width, (360.0 * w / world_cols).min(360.0))
-            };
             let (height, lat_span) = if world_rows <= h {
                 ((world_rows.round() as u16).clamp(1, area.height), LAT_RANGE)
             } else {
                 (area.height, (LAT_RANGE * h / world_rows).min(LAT_RANGE))
             };
-            let (lat, lon) = center;
-            let north = (lat + lat_span / 2.0).clamp(LAT_MIN + lat_span, LAT_MAX);
-            let west = if lon_span >= 360.0 - 1e-9 {
-                -180.0
-            } else {
-                wrap_lon(lon - lon_span / 2.0)
-            };
-            (width, height, lat_span, lon_span, north, west)
+            let north = (center.0 + lat_span / 2.0).clamp(LAT_MIN + lat_span, LAT_MAX);
+            (height, lat_span, north)
         };
 
         Some(Self {
@@ -120,15 +95,16 @@ impl Viewport {
                 height,
             ),
             north,
-            west,
+            west: wrap_lon(center.1 - lon_span / 2.0),
             lat_span,
             lon_span,
         })
     }
 
-    /// Every longitude in view with no crop, extending latitude as far as the height
-    /// allows and centring with margins if taller than `whole_rows`.
-    pub fn whole(area: Rect) -> Option<Self> {
+    /// Every longitude in view with no crop and `middle` in the middle, extending
+    /// latitude as far as the height allows and centring with margins if taller than
+    /// `whole_rows`.
+    pub fn whole(area: Rect, middle: f64) -> Option<Self> {
         let max_rows = whole_rows(area.width);
         if max_rows == 0 || area.height == 0 {
             return None;
@@ -140,7 +116,7 @@ impl Viewport {
             area.width,
             height,
         );
-        Self::fit(clamped, 1, (0.0, 0.0))
+        Self::fit(clamped, 1, (0.0, middle))
     }
 
     /// Whether longitude is cropped to less than the full 360 degrees.
@@ -148,15 +124,16 @@ impl Viewport {
         self.lon_span < 360.0 - 1e-6
     }
 
-    /// The whole map turned to have the longitude `middle` in the middle, to the
-    /// nearest dot.
-    pub fn turned(area: Rect, middle: f64) -> Option<Self> {
-        let whole = Self::whole(area)?;
-        let dot = 360.0 / (f64::from(whole.cells.width) * 2.0);
-        Some(Self {
-            west: wrap_lon((middle / dot).round() * dot - 180.0),
-            ..whole
-        })
+    /// The view moved to the nearest whole dot, so that coastlines keep their shape
+    /// while the map moves.
+    pub fn snapped(self) -> Self {
+        let across = self.lon_span / (f64::from(self.cells.width) * 2.0);
+        let down = self.lat_span / (f64::from(self.cells.height) * 4.0);
+        Self {
+            north: LAT_MAX - ((LAT_MAX - self.north) / down).round() * down,
+            west: wrap_lon((self.west / across).round() * across),
+            ..self
+        }
     }
 
     pub fn contains(&self, x: u16, y: u16) -> bool {
@@ -181,9 +158,10 @@ impl Viewport {
         )
     }
 
-    /// The cell holding a point, or `None` if it is out of view.
+    /// The cell holding a point, or `None` if it is out of view. Of several, this is
+    /// the one nearest the middle.
     pub fn cell_of(&self, lat: f64, lon: f64) -> Option<(u16, u16)> {
-        let across = (lon - self.west).rem_euclid(360.0) / self.lon_span;
+        let across = 0.5 + wrap_lon(lon - self.center().1) / self.lon_span;
         let down = (self.north - lat) / self.lat_span;
         ((0.0..1.0).contains(&across) && (0.0..1.0).contains(&down)).then(|| {
             (
@@ -246,9 +224,23 @@ mod tests {
     #[test]
     fn wide_area_keeps_inhabited_latitudes_and_proportions() {
         let view = Viewport::fit(AREA, 1, (51.5, -0.1)).unwrap();
-        assert_eq!((view.north, view.west), (*HABITED.start(), -180.0));
-        assert_eq!((view.lat_span, view.lon_span), (HABITED_SPAN, 360.0));
-        assert!(view.cells.width < AREA.width);
+        assert_eq!(view.north, *HABITED.start());
+        assert!(
+            close((view.center().1, 0.0), (-0.1, 0.0)),
+            "turned to London"
+        );
+        assert_eq!(view.lat_span, HABITED_SPAN);
+        // The world goes on past once round to fill the width, and each point is
+        // where it comes closest to the middle.
+        assert_eq!(view.cells, AREA);
+        assert!(view.lon_span > 400.0);
+        let middle = f64::from(AREA.x) + f64::from(AREA.width) / 2.0;
+        for lon in [-179.0, -90.0, 0.0, 90.0, 179.0] {
+            let (x, _) = view.cell_of(0.0, lon).expect("every longitude is in view");
+            let away = (f64::from(x) + 0.5 - middle).abs() * view.lon_span / 120.0;
+            assert!(away < 182.0, "{lon} is {away} degrees away");
+            assert!(wrap_lon(view.point_at(x, 9).1 - lon).abs() < 4.0);
+        }
         assert!(!view.is_cropped());
         assert_in_proportion(&view);
         assert!(Viewport::fit(Rect::new(0, 0, 3, 9), 1, (0.0, 0.0)).is_none());
@@ -296,7 +288,7 @@ mod tests {
         assert!((tall.lat_span - LAT_RANGE).abs() < 1e-9);
         assert_in_proportion(&tall);
 
-        let whole = Viewport::whole(Rect::new(0, 0, 80, 80)).unwrap();
+        let whole = Viewport::whole(Rect::new(0, 0, 80, 80), 10.0).unwrap();
         assert_eq!(whole.cells.height, 20);
         assert_eq!(whole.cells.y, 30);
         assert_eq!(whole.lon_span, 360.0);
@@ -307,6 +299,7 @@ mod tests {
     #[test]
     fn proportions_and_globe_bounds_hold_across_shapes_and_zooms() {
         let shapes = [
+            Rect::new(0, 0, 200, 8),  // far too wide
             Rect::new(0, 0, 120, 16), // wide
             Rect::new(0, 0, 80, 15),  // full-width habited
             Rect::new(0, 0, 80, 18),  // extended
@@ -320,7 +313,12 @@ mod tests {
                 for center in [(51.5, -0.1), (89.0, 179.0), (-85.0, -179.5)] {
                     let view = Viewport::fit(area, zoom, center).unwrap();
                     assert!(view.lat_span <= LAT_RANGE + 1e-9);
-                    assert!(view.lon_span <= 360.0 + 1e-9);
+                    assert!(view.lon_span < 360.0 * MAX_WORLDS + 5.0);
+                    let fills = view.cells.width == area.width;
+                    assert!(
+                        fills || view.lon_span > 360.0 * MAX_WORLDS - 5.0,
+                        "{view:?}"
+                    );
                     assert!(view.north <= LAT_MAX + 1e-9);
                     assert!(view.north - view.lat_span >= LAT_MIN - 1e-9);
                     assert_in_proportion(&view);

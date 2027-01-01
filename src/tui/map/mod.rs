@@ -5,7 +5,9 @@
 //! - [`locations`]: where to draw a place.
 //! - [`solar`]: daylight, sunrise and sunset.
 //! - [`viewport`]: the part of the world on screen.
+//! - [`glide`]: how it moves to another place.
 
+pub mod glide;
 pub mod locations;
 pub mod solar;
 pub mod viewport;

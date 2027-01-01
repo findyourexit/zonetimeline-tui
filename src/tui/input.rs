@@ -15,6 +15,8 @@ use crate::tui::view::Targets;
 
 /// Shown when a map key is pressed while there is no map.
 const NO_MAP: &str = "The map isn't on screen (press m, or enlarge the window)";
+/// Shown when the map is moved up or down while it has its full height.
+const NO_ROOM: &str = "Zoom in with + to move the map up and down";
 /// Shown when the theme is changed where that makes no difference.
 const NO_THEMES: &str = "Themes need a terminal with 24-bit colour (COLORTERM=truecolor)";
 /// Share of the map that one key press moves it by.
@@ -140,11 +142,18 @@ impl Input {
 
     fn pan(&self, state: &mut AppState, across: f64, down: f64) {
         match self.targets.map {
-            Some(area) => state.pan_map(
-                area,
-                across * PAN_SHARE * f64::from(area.width),
-                down * PAN_SHARE * f64::from(area.height),
-            ),
+            Some(_) if down != 0.0 && state.map_zoom == 0 => {
+                state.status = Some(NO_ROOM.to_string());
+            }
+            Some(area) => {
+                // The map may be narrower than the area it is in.
+                let cells = state.map_viewport(area).map_or(area, |view| view.cells);
+                state.pan_map(
+                    area,
+                    across * PAN_SHARE * f64::from(cells.width),
+                    down * PAN_SHARE * f64::from(cells.height),
+                );
+            }
             None => state.status = Some(NO_MAP.to_string()),
         }
     }
@@ -206,11 +215,11 @@ impl Input {
             .find(|(area, _)| area.contains(at));
         if self.targets.chip.contains(at) {
             state.jump_to_now();
-        } else if let Some(area) = self.targets.map.filter(|area| area.contains(at)) {
+        } else if self.targets.map.is_some_and(|area| area.contains(at)) {
             if let Some((_, row)) = mark {
-                state.select_on_map(*row, area);
+                state.select(*row);
             }
-            self.drag = (state.map_zoom > 0).then_some(Drag::Map { x, y });
+            self.drag = Some(Drag::Map { x, y });
         } else {
             if let Some((_, row)) = row {
                 state.select(*row);

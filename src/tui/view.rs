@@ -277,6 +277,7 @@ fn draw(buffer: &mut Buffer, area: Rect, state: &AppState, palette: &Palette) ->
         && let Some(map) = state.map_viewport(area)
     {
         let marked = Some(state.selected_zone);
+        let map = map.snapped();
         targets.marks = world::render(buffer, area, &map, marked, state, palette);
     }
     if let Some(area) = screen.table {

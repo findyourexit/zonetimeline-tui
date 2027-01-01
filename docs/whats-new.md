@@ -19,6 +19,7 @@
 | [Output for scripts](scripts.md)                                   | JSON, one line, or your tmux status bar                               | 0.9   |
 | [A taller map with Antarctica](guide/map.md)                       | Fills tall windows, shows the far north and south, and zooms up to 3× | 0.14  |
 | [Polished main screen](guide/main-screen.md)                       | New header, taller overlap, and one panel for details and best times  | 0.14  |
+| [A map that turns](guide/map.md)                                   | Eases to the place you select, and goes round when you move it        | 0.15  |
 
 From 0.13, `ztl` tells you when it has been updated: the first time it opens, press <kbd>?</kbd> for a link to this page.
 

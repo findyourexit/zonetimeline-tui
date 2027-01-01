@@ -19,7 +19,7 @@ use crate::tui::view::render_to_buffer;
 
 /// How often to look at the clock while nothing happens.
 const TICK: Duration = Duration::from_millis(100);
-/// The same while the ambient map turns.
+/// The same while the map moves by itself.
 const FRAME: Duration = Duration::from_millis(40);
 
 /// Enter the interactive TUI, blocking until the user quits.
@@ -35,13 +35,14 @@ pub fn run(mut state: AppState) -> Result<()> {
     state.offline = online::blocked();
     let client = Client::default();
     let mut input = Input::default();
-    // The screen only changes on input and when a minute passes, or for the ambient
-    // view a second.
+    // The screen only changes on input, while the map moves, and when a minute
+    // passes, or for the ambient view a second.
     let mut redraw = true;
     loop {
         let now = Timestamp::now();
         redraw |= state.refresh_now(now)?;
         redraw |= state.tick_ambient(now);
+        redraw |= state.tick_map(now, input.targets.map);
         let due = state.due_alerts(now);
         if !due.is_empty() {
             redraw = true;
@@ -69,7 +70,7 @@ pub fn run(mut state: AppState) -> Result<()> {
         // Take everything that is waiting before drawing again, so that a held key
         // or a drag never falls behind.
         redraw = false;
-        let mut wait = if state.ambient_is_turning() {
+        let mut wait = if state.map_is_gliding() || state.ambient_is_turning() {
             FRAME
         } else {
             TICK

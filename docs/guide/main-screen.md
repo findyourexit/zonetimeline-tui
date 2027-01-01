@@ -46,7 +46,7 @@ Press <kbd>D</kbd> for the next clock change in every place, and what it does to
 ## The Mouse
 
 - **Click** a row, a dot or a label to select that place, the bars to go to that time, or `● Now` / the offset at the top right to return to now.
-- **Drag** the bars to move through time, or a zoomed map to move it.
+- **Drag** the bars to move through time, or the map to turn it.
 - **Scroll** over the map or the bars to zoom, and anywhere else to change the selection.
 
 While `ztl` uses the mouse, most terminals need <kbd>Shift</kbd> or <kbd>Option</kbd> held down to select text. Start it with `--no-mouse`, or set `mouse = false`, to leave the mouse to the terminal.

@@ -26,7 +26,8 @@ use crate::core::windows::{Schedule, Weekdays, WorkHours, WorkWindow};
 use crate::online::{self, Reply};
 use crate::tui::ambient::{Ambient, entries};
 use crate::tui::forms::{Modal, OnlineSearch, Pane, TIME_SLOTS, matches, time_slot_index_for_time};
-use crate::tui::map::locations::{locate_place, wrap_lon};
+use crate::tui::map::glide::Glide;
+use crate::tui::map::locations::locate_place;
 use crate::tui::map::viewport::{Viewport, ZOOMS};
 use crate::tui::weather::{Report, Reports, spot};
 
@@ -95,6 +96,10 @@ pub struct AppState {
     /// Where the map has been moved to, as latitude and longitude. `None` keeps the
     /// selected place in the middle.
     pub map_center: Option<(f64, f64)>,
+    /// The map on its way to the selected place.
+    map_glide: Option<Glide>,
+    /// The middle of the map in the last frame, if it was on screen.
+    map_shown: Option<(f64, f64)>,
     /// The ambient view, if that is what is on screen.
     pub ambient: Option<Ambient>,
     pub timers: Vec<Timer>,
@@ -134,6 +139,8 @@ impl AppState {
             map_zoom: 0,
             map_whole: false,
             map_center: None,
+            map_glide: None,
+            map_shown: None,
             status: None,
             modal: None,
             display_order,
@@ -197,6 +204,9 @@ impl AppState {
     /// Fade every place but the selected one, or stop doing so.
     pub fn toggle_focus(&mut self) {
         self.focus = !self.focus;
+        if self.focus {
+            self.follow_selected();
+        }
         self.status = None;
     }
 
@@ -257,7 +267,7 @@ impl AppState {
             self.selected_zone = 0;
         }
         self.focus = false;
-        self.map_center = None;
+        self.follow_selected();
         self.status = None;
     }
 
@@ -367,7 +377,9 @@ impl AppState {
         self.focus = false;
         self.show_help = false;
         self.modal = None;
-        self.ambient = Some(Ambient::new(self.now_utc, 0.0));
+        // It turns on from where the map is now.
+        let middle = self.map_shown.map_or(0.0, |(_, lon)| lon);
+        self.ambient = Some(Ambient::new(self.now_utc, middle));
     }
 
     /// Move the ambient view on to `now`. Returns whether to draw it again.
@@ -680,85 +692,50 @@ impl AppState {
 
     /// The part of the world that a map drawn in `area` shows.
     pub fn map_viewport(&self, area: Rect) -> Option<Viewport> {
+        let center = match self.map_glide {
+            Some(glide) => Some(glide.at),
+            None => self.map_center.or_else(|| {
+                let location = locate_place(self.selected_place()?, self.instant());
+                Some((location.lat, location.lon))
+            }),
+        };
+        let center = center.unwrap_or_default();
         if self.map_zoom == 0 && self.map_whole {
-            return Viewport::whole(area);
+            return Viewport::whole(area, center.1);
         }
-        if self.map_zoom == 0 && self.map_center.is_none() {
-            let probe = Viewport::fit(area, ZOOMS[0], (0.0, 0.0))?;
-            if !probe.is_cropped() {
-                return Some(probe);
-            }
-            let mid = self.best_cropped_longitude(probe.lon_span);
-            return Viewport::fit(area, ZOOMS[0], (0.0, mid));
-        }
-        let center = self.map_center.or_else(|| {
-            let location = locate_place(self.selected_place()?, self.instant());
-            Some((location.lat, location.lon))
-        });
-        Viewport::fit(area, ZOOMS[self.map_zoom], center.unwrap_or_default())
+        Viewport::fit(area, ZOOMS[self.map_zoom], center)
     }
 
-    /// Choose the middle longitude for a cropped default map: keeps the selected
-    /// place within a 10% margin, then home if it can be, then as many others as
-    /// possible, and stays steady when selection moves among places already in view.
-    fn best_cropped_longitude(&self, lon_span: f64) -> f64 {
-        let instant = self.instant();
-        let lons: Vec<f64> = self
-            .display_order
-            .iter()
-            .map(|&index| locate_place(&self.model.zones[index], instant).lon)
-            .collect();
-        if lons.is_empty() {
-            return 0.0;
+    /// Let the map follow the selected place again, easing over from where it is.
+    fn follow_selected(&mut self) {
+        self.map_center = None;
+        if self.map_glide.is_none() {
+            self.map_glide = self.map_shown.map(Glide::from);
         }
-        let selected_lon = self
-            .selected_place()
-            .map(|zone| locate_place(zone, instant).lon);
-        let half = lon_span / 2.0;
-        let selected_limit = half - lon_span * 0.1;
-        let home_lon = self
-            .display_order
-            .iter()
-            .map(|&index| &self.model.zones[index])
-            .find(|zone| zone.handle == self.model.home)
-            .map(|zone| locate_place(zone, instant).lon);
-        let mut best: Option<((bool, usize), f64, f64)> = None;
+    }
 
-        for step in 0..72 {
-            let cand = -180.0 + f64::from(step) * 5.0;
-            if let Some(sel) = selected_lon
-                && wrap_lon(sel - cand).abs() > selected_limit + 1e-9
+    /// Move the map on to `now`, when `area` is where it was last drawn. Returns
+    /// whether to draw it again.
+    pub fn tick_map(&mut self, now: Timestamp, area: Option<Rect>) -> bool {
+        let was_gliding = self.map_glide.take().is_some_and(|mut glide| {
+            // Without the glide, this is where the map should be.
+            let goal = area.and_then(|area| self.map_viewport(area));
+            if let Some(goal) = goal
+                && !glide.advance(now, goal.center())
             {
-                continue;
+                self.map_glide = Some(glide);
             }
-            let mut count = 0usize;
-            let mut sin_sum = 0.0f64;
-            let mut cos_sum = 0.0f64;
-            for &lon in &lons {
-                if wrap_lon(lon - cand).abs() < half {
-                    count += 1;
-                    let rad = lon.to_radians();
-                    sin_sum += rad.sin();
-                    cos_sum += rad.cos();
-                }
-            }
-            let circ_mid = if sin_sum.hypot(cos_sum) > 1e-9 {
-                sin_sum.atan2(cos_sum).to_degrees()
-            } else {
-                0.0
-            };
-            let gap = wrap_lon(cand - circ_mid).abs();
-            let shows_home =
-                home_lon.is_some_and(|lon| wrap_lon(lon - cand).abs() <= selected_limit + 1e-9);
-            let rank = (shows_home, count);
-            let better = best.is_none_or(|(best_rank, best_gap, _)| {
-                rank > best_rank || (rank == best_rank && gap < best_gap - 1e-9)
-            });
-            if better {
-                best = Some((rank, gap, cand));
-            }
-        }
-        best.map_or(selected_lon.unwrap_or(0.0), |(_, _, cand)| cand)
+            true
+        });
+        self.map_shown = area
+            .and_then(|area| self.map_viewport(area))
+            .map(|view| view.center());
+        was_gliding
+    }
+
+    /// Whether the map is on its way somewhere.
+    pub fn map_is_gliding(&self) -> bool {
+        self.map_glide.is_some()
     }
 
     /// Zoom the map drawn in `area` in or out. What is under the cell `at` stays
@@ -772,7 +749,6 @@ impl AppState {
             if default_cropped {
                 self.map_whole = true;
             }
-            self.map_center = None;
             self.status = Some("Map: whole world".to_string());
             return;
         }
@@ -791,10 +767,13 @@ impl AppState {
         if zoom != self.map_zoom {
             self.map_zoom = zoom;
             let at = at.filter(|&(x, y)| before.contains(x, y));
-            if let (Some((x, y)), Some(after)) = (at, self.map_viewport(area)) {
-                self.map_center = Some(after.center_with(before.point_at(x, y), x, y));
+            if zoom == 0 {
+                self.follow_selected();
+            } else if let (Some((x, y)), Some(after)) = (at, self.map_viewport(area)) {
+                self.move_map(area, after.center_with(before.point_at(x, y), x, y));
+            } else if let Some(center) = self.map_center {
+                self.move_map(area, center);
             }
-            self.settle_map(area);
         }
         self.status = Some(match ZOOMS[zoom] {
             1 if default_cropped => "Map: fills the window".to_string(),
@@ -803,32 +782,30 @@ impl AppState {
         });
     }
 
-    /// Move the map drawn in `area` by a number of cells.
+    /// Move the map drawn in `area` by a number of cells. It goes round and round,
+    /// but stops at the poles.
     pub fn pan_map(&mut self, area: Rect, columns: f64, rows: f64) {
-        if self.map_zoom == 0 {
-            self.status = Some("Zoom in with + to move the map".to_string());
-        } else if let Some(viewport) = self.map_viewport(area) {
-            self.map_center = Some(viewport.center_after(columns, rows));
-            self.settle_map(area);
+        if let Some(view) = self.map_viewport(area) {
+            self.move_map(area, view.center_after(columns, rows));
             self.status = None;
         }
     }
 
-    /// Forget any distance the map was asked to move beyond its edge.
-    fn settle_map(&mut self, area: Rect) {
-        if self.map_zoom == 0 {
-            self.map_center = None;
-        } else if self.map_center.is_some() {
-            self.map_center = self.map_viewport(area).map(|view| view.center());
-        }
+    /// Put `center` in the middle of the map drawn in `area`, forgetting any distance
+    /// beyond its edge.
+    fn move_map(&mut self, area: Rect, center: (f64, f64)) {
+        self.map_glide = None;
+        self.map_center = Some(center);
+        self.map_center = self.map_viewport(area).map(|view| view.center());
     }
 
-    /// Show the whole map and the whole timeline.
+    /// Show the whole map and the whole timeline, with the selected place in the
+    /// middle again.
     pub fn reset_zoom(&mut self) {
         self.timeline_hours = None;
         self.map_zoom = 0;
         self.map_whole = false;
-        self.map_center = None;
+        self.follow_selected();
         self.status = None;
     }
 
@@ -899,20 +876,11 @@ impl AppState {
         self.look_at(None);
     }
 
-    /// Select the place on `row`, bringing it to the middle of a zoomed map.
+    /// Select the place on `row`, bringing it to the middle of the map.
     pub fn select(&mut self, row: usize) {
         self.selected_zone = row.min(self.display_order.len().saturating_sub(1));
-        self.map_center = None;
+        self.follow_selected();
         self.status = None;
-    }
-
-    /// Select a place picked from the map drawn in `area`, which stays as it is.
-    pub fn select_on_map(&mut self, row: usize, area: Rect) {
-        let view = self.map_viewport(area);
-        self.select(row);
-        self.map_center = view
-            .filter(|view| self.map_zoom > 0 || view.is_cropped())
-            .map(|view| view.center());
     }
 
     /// Select the row above.
@@ -1242,7 +1210,7 @@ impl AppState {
         let mut session = self.session.clone();
         session.places.insert(insert_at, place);
         self.apply_session(session, insert_at)?;
-        self.map_center = None;
+        self.follow_selected();
         self.status = None;
         self.autosave();
         Ok(())
