@@ -61,7 +61,7 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
                 ("m", "Map and table / map / table"),
                 ("V", "Ambient view: a big clock"),
                 ("W", "Weather: °C, °F or off"),
-                ("- / +", "Zoom the map out / in"),
+                ("- / +", "Zoom map out (whole world) / in"),
                 ("Ctrl + arrows", "Move the map (or Alt)"),
                 ("0", "Reset both zooms"),
                 ("T", "Next theme"),
@@ -122,6 +122,7 @@ pub(super) fn render_help(buffer: &mut Buffer, area: Rect, state: &AppState, pal
     Paragraph::new(lines)
         .block(
             Block::bordered()
+                .border_style(palette.style(Role::Border))
                 .title(Span::styled(" Help ", palette.style(Role::Heading)))
                 .title_bottom(
                     Line::from(Span::styled(hint, palette.style(Role::Muted))).right_aligned(),
@@ -256,7 +257,11 @@ fn render_text_box(
             .map(|hint| Line::from(Span::styled(hint.as_str(), muted))),
     );
     Paragraph::new(lines)
-        .block(Block::bordered().title(title))
+        .block(
+            Block::bordered()
+                .border_style(palette.style(Role::Border))
+                .title(title),
+        )
         .render(popup, buffer);
 }
 
@@ -292,7 +297,9 @@ fn render_alerts(
     let wanted = items.len().max(1) as u16 + 5;
     let popup = centered_rect(area, 60, wanted);
     Clear.render(popup, buffer);
-    let block = Block::bordered().title(" Alerts ");
+    let block = Block::bordered()
+        .border_style(palette.style(Role::Border))
+        .title(" Alerts ");
     let inner = block.inner(popup);
     block.render(popup, buffer);
     let room = usize::from(inner.height).saturating_sub(3).max(1);
@@ -355,7 +362,9 @@ fn render_edit_window(
 
     let title = format!("Working hours: {}", state.model.zones[zone_index].label);
 
-    let block = Block::bordered().title(title);
+    let block = Block::bordered()
+        .border_style(palette.style(Role::Border))
+        .title(title);
     let inner = block.inner(popup);
     block.render(popup, buffer);
 
@@ -375,7 +384,7 @@ fn render_edit_window(
     let end_pane_x = start_pane_x + pane_width + gap;
 
     let (active_border_style, inactive_border_style) =
-        (palette.style(Role::Heading), palette.style(Role::Muted));
+        (palette.style(Role::Heading), palette.style(Role::Border));
     let (active_highlight, inactive_highlight) = (
         palette.style(Role::SelectedActive),
         palette.style(Role::Selected),
@@ -422,8 +431,13 @@ fn render_edit_window(
             pane_width,
             list_height as u16 + 2, // +2 for top/bottom border
         );
+        let title_style = if is_active {
+            active_border_style
+        } else {
+            palette.style(Role::Muted)
+        };
         let pane_block = Block::bordered()
-            .title(Span::styled(format!(" {label} "), border_style))
+            .title(Span::styled(format!(" {label} "), title_style))
             .border_style(border_style);
         let pane_inner = pane_block.inner(pane_rect);
         pane_block.render(pane_rect, buf);
@@ -582,7 +596,9 @@ fn render_add_zone_picker(
     let popup = centered_rect(area, 64, popup_height);
     Clear.render(popup, buffer);
 
-    let block = Block::bordered().title("Add Place");
+    let block = Block::bordered()
+        .border_style(palette.style(Role::Border))
+        .title("Add Place");
     let inner = block.inner(popup);
     block.render(popup, buffer);
 
@@ -625,7 +641,7 @@ fn render_add_zone_picker(
     // Separator line
     let sep_area = Rect::new(inner.x, inner.y + 1, inner.width, 1);
     let sep: String = "─".repeat(inner.width as usize);
-    Paragraph::new(Span::styled(&*sep, palette.style(Role::Muted))).render(sep_area, buffer);
+    Paragraph::new(Span::styled(&*sep, palette.style(Role::Border))).render(sep_area, buffer);
 
     // List area
     let list_area_y = inner.y + 2;

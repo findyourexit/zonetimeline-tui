@@ -17,6 +17,8 @@
 | [The weather](guide/online.md)                                     | In each place, once you turn it on                                    | 0.11  |
 | [Themes](guide/themes.md)                                          | Seven, including light and colour-blind friendly ones                 | 0.9   |
 | [Output for scripts](scripts.md)                                   | JSON, one line, or your tmux status bar                               | 0.9   |
+| [A taller map with Antarctica](guide/map.md)                       | Fills tall windows, shows the far north and south, and zooms up to 3× | 0.14  |
+| [Polished main screen](guide/main-screen.md)                       | New header, taller overlap, and one panel for details and best times  | 0.14  |
 
 From 0.13, `ztl` tells you when it has been updated: the first time it opens, press <kbd>?</kbd> for a link to this page.
 
@@ -29,5 +31,7 @@ You can also use the mouse, zoom the map and the bars, travel to any date, and g
 - **Hours are in home time**, not UTC. Home is this computer's time zone until you press <kbd>*</kbd> on a place.
 - **<kbd>Left</kbd> and <kbd>Right</kbd> move 15 minutes**, not 30. Set `step_minutes = 30` for the old behaviour.
 - **`--zones` shows only the zones you list**, without adding your saved ones.
+- **`midnight` paints its own background.** The default theme no longer shows the terminal's own background (with 24-bit colour).
+- **`vs home` is now `From Home`, and `Live` is now `Now`.**
 
 The [changelog](https://github.com/findyourexit/zonetimeline-tui/blob/main/CHANGELOG.md) has every change in every version.

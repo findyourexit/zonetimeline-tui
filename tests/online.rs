@@ -112,17 +112,23 @@ fn the_weather_is_in_the_table_the_details_and_the_ambient_view() {
 
     let screen = app.screen(160, 40);
     assert_eq!(screen.matches("4° rain").count(), 2, "{screen}");
-    assert!(screen.contains("· 4°C rain ·"), "{screen}");
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("Weather") && line.contains("4°C rain")),
+        "{screen}"
+    );
     app.keys("W");
     app.state.status = None;
     assert!(app.screen(160, 40).contains("40°F rain"));
 
     // No room for the column, but the details still have it.
     let narrow = app.screen(80, 24);
-    assert!(
-        !narrow.contains("Weather") && narrow.contains("vs home"),
-        "{narrow}"
-    );
+    let heading = narrow
+        .lines()
+        .find(|line| line.contains("From Home"))
+        .expect("From Home heading");
+    assert!(!heading.contains("Weather"), "{narrow}");
     assert!(narrow.contains("40°F rain"), "{narrow}");
 
     // The weather stays that of now when looking at another time.
@@ -160,7 +166,7 @@ fn a_failure_is_explained_and_old_weather_says_so() {
     app.keys("W");
     app.state.status = None;
     app.answer_weather(|_| Err(Failure::new("no connection")));
-    assert!(app.screen(120, 30).contains("no weather: no connection"));
+    assert!(app.screen(160, 30).contains("no weather: no connection"));
     assert_eq!(app.requests(), [], "not again at once");
 
     let at = |minutes| support::fixed_now() + SignedDuration::from_mins(minutes);

@@ -402,14 +402,21 @@ fn gen_zone_grid() -> Result<()> {
         }
     }
     spread_zones(&mut cells);
-    for (zone, land) in cells.iter_mut().zip(&is_land) {
+    let no_zone = names.len() as u16 + 1;
+    let antarctica = ANTARCTICA_ROW * COLUMNS;
+    for (index, (zone, &land)) in cells.iter_mut().zip(&is_land).enumerate() {
         if !land {
             *zone = 0;
+        } else if index >= antarctica || *zone == 0 {
+            *zone = no_zone;
         }
     }
 
     let mut out = format!(
-        "# The time zone of each quarter-degree cell of land. 0 is water.\n\
+        "# The time zone of each quarter-degree cell of land, from 90°N to 90°S.\n\
+         # 0 is water, 1..=N are the N zone names below, and N + 1 is land where no\n\
+         # time is kept (all land south of 60°S; Antarctic research stations keep\n\
+         # their own times, but are too small to show at this scale).\n\
          # Made from timezone-boundary-builder {TZBB_REF}, which contains information from\n\
          # OpenStreetMap (https://www.openstreetmap.org/copyright), and Natural Earth\n\
          # {NE_REF} land (public domain). This file is made available under the Open\n\
@@ -465,17 +472,24 @@ fn fill_polygon(rings: &[Ring], mut fill: impl FnMut(usize)) {
     }
 }
 
+/// First row south of 60°S. Land from here south (Antarctica) is marked as keeping
+/// no time; research stations keep their own times, but are too small to show.
+const ANTARCTICA_ROW: usize = ((LAT_MAX - -60.0) * CELLS_PER_DEGREE) as usize;
+
 /// Give cells without a zone their nearest neighbour's, a ring at a time. The two
 /// sources draw coasts slightly differently, which leaves slivers of land uncovered.
+/// Only spreads north of 60°S so Antarctica stays without a time zone.
 fn spread_zones(cells: &mut [u16]) {
-    let mut frontier: Vec<usize> = (0..cells.len()).filter(|&i| cells[i] != 0).collect();
+    let mut frontier: Vec<usize> = (0..ANTARCTICA_ROW * COLUMNS)
+        .filter(|&i| cells[i] != 0)
+        .collect();
     while !frontier.is_empty() {
         let mut next = Vec::new();
         for cell in frontier {
             let (row, column) = (cell / COLUMNS, cell % COLUMNS);
             let sideways = [column + 1, column + COLUMNS - 1].map(|c| row * COLUMNS + c % COLUMNS);
             let above = (row > 0).then(|| cell - COLUMNS);
-            let below = (row + 1 < ROWS).then(|| cell + COLUMNS);
+            let below = (row + 1 < ANTARCTICA_ROW).then(|| cell + COLUMNS);
             for neighbour in sideways.into_iter().chain(above).chain(below) {
                 if cells[neighbour] == 0 {
                     cells[neighbour] = cells[cell];

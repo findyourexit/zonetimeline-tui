@@ -12,12 +12,12 @@ use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 use zonetimeline_tui::core::model::{
-    BarColor, ClockFormat, LandColor, MapLabels, ThemeName, ViewMode,
+    BarColor, ClockFormat, LandColor, MapLabels, ThemeName, ViewMode, WindowTier,
 };
 use zonetimeline_tui::core::place::Place;
 use zonetimeline_tui::tui::palette::{Capability, Palette, Role, rgb};
 use zonetimeline_tui::tui::state::AppState;
-use zonetimeline_tui::tui::view::render_to_buffer_with_palette;
+use zonetimeline_tui::tui::view::{Targets, render_to_buffer_with_palette};
 
 const CAPABILITIES: [Capability; 3] = [
     Capability::Truecolor,
@@ -40,11 +40,16 @@ fn world_state() -> AppState {
     support::state_at(session, support::fixed_now())
 }
 
-fn draw(state: &AppState, w: u16, h: u16, capability: Capability) -> Buffer {
+fn render(state: &AppState, w: u16, h: u16, capability: Capability) -> (Buffer, Targets) {
     let area = Rect::new(0, 0, w, h);
     let mut buffer = Buffer::empty(area);
-    render_to_buffer_with_palette(&mut buffer, area, state, &Palette::new(capability));
-    buffer
+    let targets =
+        render_to_buffer_with_palette(&mut buffer, area, state, &Palette::new(capability));
+    (buffer, targets)
+}
+
+fn draw(state: &AppState, w: u16, h: u16, capability: Capability) -> Buffer {
+    render(state, w, h, capability).0
 }
 
 fn rows(buffer: &Buffer) -> Vec<String> {
@@ -129,9 +134,11 @@ fn each_view_shows_its_own_parts() {
     let mut state = world_state();
     let mut parts = |view| {
         state.view = view;
-        let buffer = draw(&state, 120, 40, Capability::Monochrome);
-        let has_map = buffer.content[120..].iter().filter(|c| is_land(c)).count() > 300;
-        (has_map, rows(&buffer).join("").contains("vs home"))
+        let (buffer, targets) = render(&state, 120, 40, Capability::Monochrome);
+        let has_map = targets
+            .map
+            .is_some_and(|map| map.positions().filter(|&pos| is_land(&buffer[pos])).count() > 300);
+        (has_map, rows(&buffer).join("").contains("From Home"))
     };
     assert_eq!(parts(ViewMode::Both), (true, true));
     assert_eq!(parts(ViewMode::Map), (true, false));
@@ -158,12 +165,19 @@ fn the_selected_place_stays_in_view_at_every_size() {
     for row in 0..zones.len() {
         state.selected_zone = row;
         for (w, h) in [(120, 40), (80, 24), (60, 16), (40, 8), (24, 4)] {
-            let screen = text(&state, w, h);
-            let line = screen.lines().skip(1).find(|line| line.contains('▸'));
+            let (buffer, targets) = render(&state, w, h, Capability::Monochrome);
+            let lines = rows(&buffer);
+            let y = targets
+                .rows
+                .iter()
+                .find_map(|&(y, index)| (index == row).then_some(y));
             let name = &state.selected_place().unwrap().label;
             let start: String = name.chars().take(6).collect();
             assert!(
-                line.is_some_and(|l| l.contains(&start)),
+                y.is_some_and(|y| {
+                    let line = &lines[usize::from(y)];
+                    line.contains('▸') && line.contains(&start)
+                }),
                 "{name} at {w}x{h}"
             );
         }
@@ -197,11 +211,22 @@ fn a_different_day_is_marked() {
 #[test]
 fn live_and_pinned_times_are_marked() {
     let mut state = support::state_at(support::fixture_session(), support::fixed_now());
-    let live = text(&state, 120, 40);
-    assert!(live.contains("● Live") && live.contains('▼') && !live.contains('◆'));
+    let (live_buf, live_targets) = render(&state, 120, 40, Capability::Monochrome);
+    let live = rows(&live_buf);
+    let live_top = &live[usize::from(live_targets.bars.y)];
+    let live_bottom = &live[usize::from(live_targets.bars.bottom() - 1)];
+    assert!(live[0].contains("● Now") && !live[0].contains('◆'));
+    assert!(live_top.contains('▼') && !live_top.contains('◆'));
+    assert!(live_bottom.contains('▲') && live_bottom.contains("· now"));
+
     state.shift_hours(2);
-    let pinned = text(&state, 120, 40);
-    assert!(pinned.contains("◆ Pinned +2h") && pinned.contains('▼'));
+    let (pinned_buf, pinned_targets) = render(&state, 120, 40, Capability::Monochrome);
+    let pinned = rows(&pinned_buf);
+    let pinned_top = &pinned[usize::from(pinned_targets.bars.y)];
+    let pinned_bottom = &pinned[usize::from(pinned_targets.bars.bottom() - 1)];
+    assert!(pinned[0].contains("◆ +2h from now") && !pinned[0].contains("● Now"));
+    assert!(pinned_top.contains('▼') && pinned_top.contains('◆'));
+    assert!(pinned_bottom.contains('▲') && !pinned_bottom.contains("· now"));
 }
 
 #[test]
@@ -212,15 +237,27 @@ fn the_details_line_describes_the_selected_place() {
         .iter()
         .position(|&index| state.model.zones[index].label == "London")
         .unwrap();
-    let screen = text(&state, 160, 40);
-    let details = screen.lines().nth(38).unwrap();
-    for fact in [
-        "▸ London · core until 17:00",
-        "+1h from home",
-        "clocks -1h Sun 25 Oct 2026",
-        "Europe/London",
+    let (buffer, targets) = render(&state, 160, 40, Capability::Monochrome);
+    let lines = rows(&buffer);
+    let panel = &lines[usize::from(targets.bars.bottom())..39];
+    assert!(panel[0].contains("▸ London"), "{:?}", panel[0]);
+    let left_rows: Vec<&str> = panel
+        .iter()
+        .skip(1)
+        .filter_map(|line| line.split('│').nth(1))
+        .collect();
+    for (label, value) in [
+        ("Work", "core until 17:00"),
+        ("Home", "+1h"),
+        ("Clocks", "-1h on Sun 25 Oct 2026"),
+        ("Zone", "BST · UTC+1 · Europe/London"),
     ] {
-        assert!(details.contains(fact), "{fact:?} in {details:?}");
+        let found = left_rows.iter().any(|row| {
+            row.find(label)
+                .zip(row.find(value))
+                .is_some_and(|(l, v)| l < v)
+        });
+        assert!(found, "({label:?}, {value:?}) in {left_rows:?}");
     }
 }
 
@@ -231,10 +268,7 @@ fn a_coming_change_in_the_gap_to_home_is_announced() {
     // New York changes its clocks two weeks before London.
     let now = "2027-03-01T12:00:00Z".parse().unwrap();
     let screen = text(&support::state_at(session, now), 160, 40);
-    assert!(
-        screen.contains("-5h from home, -4h from 14 Mar"),
-        "{screen}"
-    );
+    assert!(screen.contains("-5h, -4h from 14 Mar"), "{screen}");
 }
 
 #[test]
@@ -475,14 +509,15 @@ fn night_shading_can_be_turned_down_and_off() {
     state.view = ViewMode::Map;
     let darkest = |shade: u8, state: &mut AppState| {
         state.session.night_shade = shade;
-        let buffer = draw(state, 120, 30, Capability::Truecolor);
-        // Row 0 is the top bar; the last two lines are text.
-        let map = &buffer.content[120..120 * 28];
-        let blue = |cell: &Cell| match cell.bg {
+        let (buffer, targets) = render(state, 120, 30, Capability::Truecolor);
+        let map = targets.map.unwrap();
+        // Skip the softened top row and bottom two rows.
+        let inner = Rect::new(map.x, map.y + 1, map.width, map.height.saturating_sub(3));
+        let blue = |pos| match buffer[pos].bg {
             Color::Rgb(_, _, blue) => blue,
             other => panic!("unshaded map cell {other}"),
         };
-        map.iter().map(blue).min().unwrap()
+        inner.positions().map(blue).min().unwrap()
     };
     let levels = [100, 50, 0].map(|shade| darkest(shade, &mut state));
     assert!(levels.is_sorted() && levels[0] < levels[1], "{levels:?}");
@@ -503,14 +538,28 @@ fn night_shading_can_be_turned_down_and_off() {
 fn hiding_the_overlap_row_gives_its_space_back() {
     let mut state = world_state();
     state.view = ViewMode::Table;
-    for (w, h) in [(120, 40), (60, 16)] {
+    for (w, h, marker, expected_rows) in [
+        (120, 40, "Best times to meet", 3u16),
+        (60, 16, " Best ", 1u16),
+    ] {
         state.session.overlap_row = true;
-        let shown = text(&state, w, h);
+        let (shown_buf, shown_targets) = render(&state, w, h, Capability::Monochrome);
+        let shown = rows(&shown_buf).join("\n");
         state.session.overlap_row = false;
-        let hidden = text(&state, w, h);
+        let (hidden_buf, hidden_targets) = render(&state, w, h, Capability::Monochrome);
+        let hidden = rows(&hidden_buf).join("\n");
         assert!(shown.contains("Overlap") && !hidden.contains("Overlap"));
-        let best = |screen: &str| screen.lines().position(|line| line.contains(" Best "));
-        assert_eq!(best(&hidden).unwrap() + 1, best(&shown).unwrap(), "{w}x{h}");
+        assert_eq!(
+            hidden_targets.bars.height + expected_rows,
+            shown_targets.bars.height,
+            "{w}x{h}"
+        );
+        let below = |screen: &str| screen.lines().position(|line| line.contains(marker));
+        assert_eq!(
+            below(&hidden).unwrap() + usize::from(expected_rows),
+            below(&shown).unwrap(),
+            "{w}x{h}"
+        );
     }
 }
 
@@ -564,17 +613,16 @@ fn focus_shows_without_24_bit_colour() {
     let mut state = world_state();
     for capability in [Capability::Ansi16, Capability::Monochrome] {
         let name = |state: &AppState, name: &str| {
-            let buffer = draw(state, 120, 40, capability);
-            let (y, line) = rows(&buffer)
-                .into_iter()
-                .enumerate()
-                .skip(20)
+            let (buffer, targets) = render(state, 120, 40, capability);
+            let lines = rows(&buffer);
+            let (y, line) = targets
+                .rows
+                .iter()
+                .map(|&(y, _)| (y, &lines[usize::from(y)]))
                 .find(|(_, line)| line.contains(name))
                 .unwrap();
             let x = line[..line.find(name).unwrap()].chars().count();
-            buffer[(x as u16, y as u16)]
-                .modifier
-                .contains(Modifier::DIM)
+            buffer[(x as u16, y)].modifier.contains(Modifier::DIM)
         };
         state.focus = false;
         assert!(!name(&state, "Sydney"));
@@ -585,10 +633,10 @@ fn focus_shows_without_24_bit_colour() {
 
 #[test]
 fn a_chosen_theme_paints_every_cell() {
-    let draw_in = |state: &AppState, (w, h), theme| {
+    let draw_in = |state: &AppState, (w, h), capability, theme| {
         let area = Rect::new(0, 0, w, h);
         let mut buffer = Buffer::empty(area);
-        let palette = Palette::themed(Capability::Truecolor, theme);
+        let palette = Palette::themed(capability, theme);
         render_to_buffer_with_palette(&mut buffer, area, state, &palette);
         buffer
     };
@@ -598,14 +646,19 @@ fn a_chosen_theme_paints_every_cell() {
         for state in [&world_state(), &with_help] {
             // The last is too small to show anything but a message.
             for size in [(120, 40), (60, 12), (10, 2)] {
-                let buffer = draw_in(state, size, theme);
-                let unpainted = buffer
-                    .content
-                    .iter()
-                    .filter(|cell| cell.bg == Color::Reset || cell.fg == Color::Reset)
-                    .count();
-                let keeps_terminal_colours = theme == ThemeName::Midnight;
-                assert_eq!(unpainted > 0, keeps_terminal_colours, "{theme:?} {size:?}");
+                for capability in CAPABILITIES {
+                    let buffer = draw_in(state, size, capability, theme);
+                    let unpainted = buffer
+                        .content
+                        .iter()
+                        .filter(|cell| cell.bg == Color::Reset || cell.fg == Color::Reset)
+                        .count();
+                    assert_eq!(
+                        unpainted == 0,
+                        capability == Capability::Truecolor,
+                        "{theme:?} {capability:?} {size:?}"
+                    );
+                }
             }
         }
     }
@@ -639,5 +692,193 @@ fn help_starts_with_the_news_after_an_update() {
         let screen = text(&state, w, h);
         let news = screen.find(link).expect("link is on the first page");
         assert!(news < screen.find("Earlier / later").unwrap());
+    }
+}
+
+#[test]
+fn map_and_table_leave_no_blank_rows() {
+    let state = world_state();
+    for (w, h) in [(80, 60), (100, 70), (200, 60), (75, 90), (60, 50)] {
+        let (buffer, targets) = render(&state, w, h, Capability::Monochrome);
+        let lines = rows(&buffer);
+        for y in 1..h - 1 {
+            if targets
+                .map
+                .is_some_and(|map| y >= map.top() && y < map.bottom())
+            {
+                continue;
+            }
+            assert!(
+                !lines[usize::from(y)].trim().is_empty(),
+                "blank row {y} at {w}x{h}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hour_labels_stay_whole_wherever_the_pinned_marker_is() {
+    let mut state = world_state();
+    state.session.step_minutes = 15;
+    let mut expected_digits: Option<String> = None;
+    for step in 0..96 {
+        let (buffer, targets) = render(&state, 120, 40, Capability::Monochrome);
+        let lines = rows(&buffer);
+        let top = &lines[usize::from(targets.bars.y)];
+        let hours = &lines[usize::from(targets.bars.y + 1)];
+        let bottom = &lines[usize::from(targets.bars.bottom() - 1)];
+        let digits: String = hours.chars().filter(char::is_ascii_digit).collect();
+        assert!(!digits.is_empty(), "step {step}");
+        match &expected_digits {
+            Some(expected) => assert_eq!(&digits, expected, "step {step}: {hours:?}"),
+            None => expected_digits = Some(digits),
+        }
+        assert!(top.contains('◆'), "step {step}: {top:?}");
+        assert!(bottom.contains('▲'), "step {step}: {bottom:?}");
+        state.step(1);
+    }
+}
+
+#[test]
+fn pinned_marker_is_coloured_by_meeting_window_tier() {
+    let palette = Palette::new(Capability::Truecolor);
+    let marker_fg = |state: &AppState| {
+        let (buffer, targets) = render(state, 120, 40, Capability::Truecolor);
+        let top = (targets.bars.x..targets.bars.right())
+            .map(|x| &buffer[(x, targets.bars.y)])
+            .find(|cell| cell.symbol() == "◆")
+            .expect("pinned marker on top border");
+        let bottom = (targets.bars.x..targets.bars.right())
+            .map(|x| &buffer[(x, targets.bars.bottom() - 1)])
+            .find(|cell| cell.symbol() == "▲")
+            .expect("pinned marker on bottom border");
+        assert_eq!(top.fg, bottom.fg);
+        top.fg
+    };
+
+    let mut ideal = support::state_at(support::fixture_session(), support::fixed_now());
+    let ideal_start = ideal
+        .model
+        .classified_windows()
+        .iter()
+        .find(|w| w.tier == WindowTier::Ideal)
+        .expect("ideal window")
+        .start_utc;
+    ideal.go_to(ideal_start);
+    assert_eq!(marker_fg(&ideal), palette.style(Role::Good).fg.unwrap());
+
+    let outside = "2026-04-01T03:00:00Z".parse().unwrap();
+    ideal.go_to(outside);
+    assert!(
+        ideal
+            .model
+            .classified_windows()
+            .iter()
+            .all(|w| !(w.start_utc <= outside && outside < w.end_utc))
+    );
+    assert_eq!(
+        marker_fg(&ideal),
+        palette.style(Role::MarkerCursor).fg.unwrap()
+    );
+
+    let mut fallback = world_state();
+    let fallback_start = fallback
+        .model
+        .classified_windows()
+        .iter()
+        .find(|w| w.tier == WindowTier::LeastBad)
+        .expect("fallback window")
+        .start_utc;
+    fallback.go_to(fallback_start);
+    assert_eq!(
+        marker_fg(&fallback),
+        palette.style(Role::Caution).fg.unwrap()
+    );
+}
+
+#[test]
+fn overlap_chart_grows_with_the_window_without_hiding_places() {
+    let overlap_height = |state: &AppState, w: u16, h: u16| {
+        let (buffer, targets) = render(state, w, h, Capability::Monochrome);
+        let lines = rows(&buffer);
+        let last_place = targets.rows.last().expect("at least one place").0;
+        let overlap_top = last_place + 1;
+        let overlap_bottom = targets.bars.bottom() - 1;
+        assert!(
+            lines[usize::from(overlap_top)].contains("Overlap"),
+            "{w}x{h}: {:?}",
+            lines[usize::from(overlap_top)]
+        );
+        (overlap_bottom - overlap_top, targets.rows.len())
+    };
+
+    let state = world_state();
+    assert_eq!(overlap_height(&state, 80, 24), (1, 6));
+    assert_eq!(overlap_height(&state, 120, 50), (3, 6));
+
+    let mut crowded = world_state();
+    for zone in [
+        "Asia/Tokyo",
+        "Asia/Dubai",
+        "UTC",
+        "Pacific/Apia",
+        "America/Chicago",
+        "Africa/Cairo",
+    ] {
+        crowded.add_place(Place::new(zone)).unwrap();
+    }
+    let (rows_used, shown) = overlap_height(&crowded, 80, 24);
+    assert!(shown < crowded.display_order.len());
+    assert_eq!(
+        rows_used, 1,
+        "overlap stays compact when places are clipped"
+    );
+}
+
+#[test]
+fn antarctica_shows_as_neutral_land() {
+    let ansi_neutral = Palette::new(Capability::Ansi16)
+        .style(Role::Muted)
+        .fg
+        .unwrap();
+    let truecolor_neutral = rgb(Palette::new(Capability::Truecolor).theme().land);
+
+    for land_color in [LandColor::Neutral, LandColor::Closest] {
+        let mut state = world_state();
+        state.view = ViewMode::Map;
+        state.session.land_color = land_color;
+
+        let (buffer, targets) = render(&state, 120, 34, Capability::Ansi16);
+        let map = targets.map.unwrap();
+        let lowest = Rect::new(map.x, map.bottom() - 3, map.width, 3);
+        let land: Vec<_> = lowest
+            .positions()
+            .map(|pos| &buffer[pos])
+            .filter(|cell| is_land(cell))
+            .collect();
+        assert!(
+            land.len() > 20,
+            "{land_color:?}: got {} land cells",
+            land.len()
+        );
+        assert!(
+            land.iter().all(|cell| cell.fg == ansi_neutral),
+            "{land_color:?}: Antarctica took a place's colour"
+        );
+
+        state.session.night_shade = 0;
+        let (buffer, targets) = render(&state, 120, 34, Capability::Truecolor);
+        let map = targets.map.unwrap();
+        let row = Rect::new(map.x, map.bottom() - 3, map.width, 1);
+        let land: Vec<_> = row
+            .positions()
+            .map(|pos| &buffer[pos])
+            .filter(|cell| is_land(cell))
+            .collect();
+        assert!(!land.is_empty(), "{land_color:?}: no land on row {}", row.y);
+        assert!(
+            land.iter().all(|cell| cell.fg == truecolor_neutral),
+            "{land_color:?}: Antarctica took a place's colour in truecolor"
+        );
     }
 }

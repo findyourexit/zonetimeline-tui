@@ -38,7 +38,7 @@ impl Column {
     fn heading(self) -> &'static str {
         match self {
             Self::Change => "Next clock change",
-            Self::Gap => "vs home",
+            Self::Gap => "From Home",
             Self::Days => "",
             Self::Offset => "Now",
         }
@@ -63,6 +63,7 @@ pub(super) fn render(buffer: &mut Buffer, area: Rect, state: &AppState, palette:
     Clear.render(popup, buffer);
     let muted = palette.style(Role::Muted);
     let block = Block::bordered()
+        .border_style(palette.style(Role::Border))
         .title(Span::styled(
             " Clock changes ",
             palette.style(Role::Heading),

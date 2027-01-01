@@ -9,16 +9,17 @@ use std::sync::OnceLock;
 const DATA: &[u8] = include_bytes!("zone_grid.bin");
 
 pub const CELLS_PER_DEGREE: f64 = 4.0;
-/// Northern edge of the grid. The southern edge leaves out Antarctica.
-pub const LAT_MAX: f64 = 82.0;
-pub const LAT_MIN: f64 = -58.0;
+/// Northern and southern edges of the grid (the whole globe).
+pub const LAT_MAX: f64 = 90.0;
+pub const LAT_MIN: f64 = -90.0;
 pub const COLUMNS: usize = (360.0 * CELLS_PER_DEGREE) as usize;
 pub const ROWS: usize = ((LAT_MAX - LAT_MIN) * CELLS_PER_DEGREE) as usize;
 
 /// The time zone of every cell of land.
 pub struct ZoneGrid {
     names: Vec<&'static str>,
-    /// Row by row from the north-west: 0 for water, otherwise a name's index + 1.
+    /// Row by row from the north-west: 0 for water, `1..=names.len()` for a zone
+    /// (its index + 1), and `names.len() + 1` for land where no time is kept.
     cells: Vec<u16>,
 }
 
@@ -54,19 +55,36 @@ impl ZoneGrid {
         &self.names
     }
 
-    /// The zone of the land at this point, or `None` over water and off the grid.
+    /// Index returned by [`zone_of_cell`](Self::zone_of_cell) for land where no
+    /// time is kept (Antarctica; research stations keep their own times, but are
+    /// too small to show at this scale).
+    pub fn no_zone(&self) -> usize {
+        self.names.len()
+    }
+
+    /// The zone of the land at this point, or `None` over water, off the grid,
+    /// and on land where no time is kept.
     pub fn zone_at(&self, lat: f64, lon: f64) -> Option<usize> {
-        let row = (LAT_MAX - lat) * CELLS_PER_DEGREE;
-        let column = (lon + 180.0).rem_euclid(360.0) * CELLS_PER_DEGREE;
-        if !(0.0..ROWS as f64).contains(&row) {
-            return None;
-        }
-        self.zone_of_cell(row as usize, (column as usize).min(COLUMNS - 1))
+        let (row, column) = self.cell_at(lat, lon)?;
+        self.zone_of_cell(row, column)
+            .filter(|&zone| zone < self.names.len())
     }
 
     /// The zone of one cell, counted from the north-west.
+    ///
+    /// Returns `None` for water, an index into [`names`](Self::names) for a real
+    /// time zone, or [`no_zone`](Self::no_zone) for land where no time is kept.
     pub fn zone_of_cell(&self, row: usize, column: usize) -> Option<usize> {
         usize::from(self.cells[row * COLUMNS + column]).checked_sub(1)
+    }
+
+    fn cell_at(&self, lat: f64, lon: f64) -> Option<(usize, usize)> {
+        if !(LAT_MIN..=LAT_MAX).contains(&lat) || !lon.is_finite() {
+            return None;
+        }
+        let row = ((LAT_MAX - lat) * CELLS_PER_DEGREE) as usize;
+        let column = ((lon + 180.0).rem_euclid(360.0) * CELLS_PER_DEGREE) as usize;
+        Some((row.min(ROWS - 1), column.min(COLUMNS - 1)))
     }
 }
 
@@ -97,7 +115,7 @@ mod tests {
         assert!(
             grid.cells
                 .iter()
-                .all(|&z| usize::from(z) <= grid.names.len())
+                .all(|&z| usize::from(z) <= grid.names.len() + 1)
         );
         for name in grid.names() {
             assert!(parse_zone(name).is_ok(), "{name}");
@@ -108,13 +126,35 @@ mod tests {
     fn points_land_in_their_own_zone() {
         let grid = ZoneGrid::get();
         let at = |lat, lon| grid.zone_at(lat, lon).map(|zone| grid.names[zone]);
+        let cell_zone = |lat, lon| {
+            grid.cell_at(lat, lon)
+                .and_then(|(row, column)| grid.zone_of_cell(row, column))
+        };
         assert_eq!(at(40.0, -3.7), Some("Europe/Madrid"));
         assert_eq!(at(41.9, -87.9), Some("America/Chicago"));
         assert_eq!(at(-25.0, 134.0), Some("Australia/Darwin"));
         assert_eq!(at(66.0, 180.0), at(66.0, -180.0)); // both sides of the date line
         assert_eq!(at(0.0, -30.0), None); // Atlantic
-        assert_eq!(at(-75.0, 0.0), None); // Antarctica
-        assert_eq!(at(90.0, 0.0), None);
+        assert_eq!(cell_zone(0.0, -30.0), None);
+        assert_eq!(at(90.0, 0.0), None); // North Pole (Arctic Ocean)
+        assert_eq!(cell_zone(90.0, 0.0), None);
+        assert_eq!(cell_zone(-60.0, 0.0), None); // Southern Ocean
+        assert_eq!(at(-60.0, 0.0), None);
+        // Antarctica: land without a time zone, continuous across the date line.
+        for (lat, lon) in [
+            (-90.0, 0.0),
+            (-80.0, 0.0),
+            (-78.0, -120.0),
+            (-85.0, 180.0),
+            (-85.0, -180.0),
+        ] {
+            assert_eq!(
+                cell_zone(lat, lon),
+                Some(grid.no_zone()),
+                "expected no-zone land at {lat}, {lon}"
+            );
+            assert_eq!(at(lat, lon), None, "expected no zone at {lat}, {lon}");
+        }
     }
 
     #[test]

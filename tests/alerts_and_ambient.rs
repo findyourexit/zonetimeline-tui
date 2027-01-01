@@ -91,7 +91,7 @@ fn exchanges_take_the_place_of_the_list_and_give_it_back() {
     app.keys("M");
     assert_eq!(app.state.model.zones.len(), EXCHANGES.len());
     let screen = app.screen(120, 40);
-    for text in ["NYSE New York", "open", "closed", "public holidays"] {
+    for text in ["NYSE New York", "open", "closed", "Public holidays"] {
         assert!(screen.contains(text), "{text}: {screen}");
     }
     assert!(!screen.contains("core"), "{screen}");
