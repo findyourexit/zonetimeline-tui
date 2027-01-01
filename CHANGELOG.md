@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.2] - 2027-01-01
+
 ### Changed
 
 - The cursor now opens on the current time and follows it until you move it. <kbd>n</kbd> returns to the exact current minute and resumes following.
