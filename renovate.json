@@ -49,6 +49,12 @@
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["major"],
       "automerge": false
+    },
+    {
+      "description": "The Rust version in CI is the minimum supported version; raise it by hand",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["rust"],
+      "enabled": false
     }
   ],
   "lockFileMaintenance": {
