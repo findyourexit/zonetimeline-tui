@@ -1,7 +1,7 @@
 # Themes GIF (-> assets/themes.gif): every theme in turn.
 #
 # Regenerate from the repo root:
-#   cargo build --release && vhs tapes/themes.tape
+#   cargo build --release && tapes/record.sh themes
 # Requires vhs, ttyd and ffmpeg on PATH. Changing the theme saves it, so this runs
 # on a copy of tapes/demo.toml.
 

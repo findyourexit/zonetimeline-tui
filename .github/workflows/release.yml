@@ -203,14 +203,12 @@ jobs:
           cp "artifacts/ztl-${VERSION}-x86_64-unknown-linux-gnu/ztl" target/release/ztl
           chmod +x target/release/ztl
           # Each tape isolates config and forces truecolour internally.
-          for tape in tapes/demo.tape tapes/timeline.tape tapes/map.tape tapes/manage.tape tapes/themes.tape tapes/ambient.tape; do
-            vhs "$tape"
-          done
+          tapes/record.sh
 
       - name: Warn if demo GIF refresh failed
         if: steps.vhs_setup.outcome == 'failure' || steps.refresh_gifs.outcome == 'failure'
         run: |
-          echo "::warning title=Demo GIF refresh failed::VHS could not regenerate the demo GIFs for ${GITHUB_REF_NAME}; assets/*.gif may be stale. Re-run 'vhs tapes/*.tape' locally and commit the result."
+          echo "::warning title=Demo GIF refresh failed::VHS could not regenerate the demo GIFs for ${GITHUB_REF_NAME}; assets/*.gif may be stale. Re-run tapes/record.sh locally and commit the result."
 
       - name: Create post-release pull request
         env:
