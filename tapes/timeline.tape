@@ -2,7 +2,7 @@
 # hours, jumping between the best meeting times, and zooming in on the bars.
 #
 # Regenerate from the repo root:
-#   cargo build --release && vhs tapes/timeline.tape
+#   cargo build --release && tapes/record.sh timeline
 
 Output assets/timeline.gif
 

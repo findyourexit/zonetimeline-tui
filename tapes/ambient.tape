@@ -1,7 +1,7 @@
 # Ambient GIF (-> assets/ambient.gif): the big clock, and the map turning.
 #
 # Regenerate from the repo root:
-#   cargo build --release && vhs tapes/ambient.tape
+#   cargo build --release && tapes/record.sh ambient
 # Requires vhs, ttyd and ffmpeg on PATH. Runs on a copy of tapes/demo.toml.
 
 Output assets/ambient.gif

@@ -4,7 +4,7 @@
 # the map alone, the table alone, and back.
 #
 # Regenerate from the repo root:
-#   cargo build --release && vhs tapes/demo.tape
+#   cargo build --release && tapes/record.sh demo
 # Requires vhs, ttyd and ffmpeg on PATH. Zones live in tapes/demo.toml and the
 # launch runs inside the hidden setup block, so the GIF opens on the rendered
 # TUI. The clock is live.

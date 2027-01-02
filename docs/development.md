@@ -8,13 +8,11 @@ The demo GIFs are recorded with [VHS](https://github.com/charmbracelet/vhs) from
 
 ```bash
 cargo build --release
-vhs tapes/demo.tape      # hero            -> assets/demo.gif
-vhs tapes/timeline.tape  # main screen     -> assets/timeline.gif
-vhs tapes/map.tape       # world map       -> assets/map.gif
-vhs tapes/manage.tape    # zone management -> assets/manage.gif
-vhs tapes/themes.tape    # themes          -> assets/themes.gif
-vhs tapes/ambient.tape   # ambient view    -> assets/ambient.gif
+tapes/record.sh            # all of them, into assets/
+tapes/record.sh map demo   # some of them
 ```
+
+Use the script rather than `vhs` alone, whose own GIFs are larger and can have washed-out colours.
 
 A release records them again, so this is only needed to see a change beforehand.
 

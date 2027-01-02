@@ -3,7 +3,7 @@
 # zooming in on one place and on to the next.
 #
 # Regenerate from the repo root:
-#   cargo build --release && vhs tapes/map.tape
+#   cargo build --release && tapes/record.sh map
 # Requires vhs, ttyd and ffmpeg on PATH. Zones live in tapes/demo.toml.
 
 Output assets/map.gif

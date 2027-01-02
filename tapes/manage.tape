@@ -2,7 +2,7 @@
 # and remove a zone through the interactive modals.
 #
 # Regenerate from the repo root:
-#   cargo build --release && vhs tapes/manage.tape
+#   cargo build --release && tapes/record.sh manage
 
 Output assets/manage.gif
 
