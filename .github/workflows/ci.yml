@@ -40,7 +40,7 @@ jobs:
         run: cargo test
 
   package:
-    name: Package (Rust 1.88)
+    name: Package (Minimum Rust)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
